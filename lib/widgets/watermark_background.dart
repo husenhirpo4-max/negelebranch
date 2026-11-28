@@ -17,8 +17,7 @@ class WatermarkBackground extends StatelessWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
-        child,
-        // Watermark overlay — pointer events pass through
+        // Watermark rendered first (bottom layer)
         IgnorePointer(
           child: Align(
             alignment: Alignment.center,
@@ -28,11 +27,13 @@ class WatermarkBackground extends StatelessWidget {
                 'assets/images/99826D0F-E749-4B1A-9FD6-D94884B2E4F9-1785140937670.jpg',
                 width: double.infinity,
                 fit: BoxFit.contain,
-                semanticLabel: 'Daily Activity watermark background',
+                semanticLabel: 'Awash Bank watermark background',
               ),
             ),
           ),
         ),
+        // Child rendered on top so it is fully interactive and visible
+        child,
       ],
     );
   }
@@ -82,7 +83,7 @@ class DeveloperCreditWidget extends StatelessWidget {
             child: ClipRRect(
               borderRadius: BorderRadius.circular(7.5),
               child: Image.asset(
-                'assets/images/FBA9D58D-574E-4028-9AA8-D55E130BEAB5-1785414125249.jpg',
+                'assets/images/F140F368-AFAF-4C39-9C76-96687AAEF8F6-1789243320441.jpg',
                 fit: BoxFit.cover,
                 semanticLabel: 'Developer Hussien H profile photo',
               ),

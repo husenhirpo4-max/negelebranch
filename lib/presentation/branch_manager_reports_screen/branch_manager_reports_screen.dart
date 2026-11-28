@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../theme/app_theme.dart';
 import '../../services/supabase_service.dart';
 import '../../routes/app_routes.dart';
+import '../report_layout_editor_screen/report_layout_editor_screen.dart';
 import 'package:go_router/go_router.dart';
 
 class BranchManagerReportsScreen extends StatefulWidget {
@@ -23,6 +24,14 @@ class _BranchManagerReportsScreenState extends State<BranchManagerReportsScreen>
   String? _selectedTeam;
   final TextEditingController _searchController = TextEditingController();
   dynamic _realtimeChannel;
+
+  bool get _isDirector =>
+      SupabaseService.instance.currentUser?.isDirector ?? false;
+
+  bool get _isAreaManager =>
+      SupabaseService.instance.currentUser?.isAreaManager ?? false;
+
+  bool get _isDirectorOrAreaManager => _isDirector || _isAreaManager;
 
   @override
   void initState() {
@@ -132,8 +141,14 @@ class _BranchManagerReportsScreenState extends State<BranchManagerReportsScreen>
       'a_birr_pro_activation': TextEditingController(
         text: (report['a_birr_pro_activation'] ?? '').toString(),
       ),
+      'a_birr_activation': TextEditingController(
+        text: (report['a_birr_activation'] ?? '').toString(),
+      ),
       'atm_card_activation': TextEditingController(
         text: (report['atm_card_activation'] ?? '').toString(),
+      ),
+      'card_activation': TextEditingController(
+        text: (report['card_activation'] ?? '').toString(),
       ),
       'biller_activation': TextEditingController(
         text: (report['biller_activation'] ?? '').toString(),
@@ -191,10 +206,18 @@ class _BranchManagerReportsScreenState extends State<BranchManagerReportsScreen>
                   _editField(controllers['customer_base']!, 'Customer Base'),
                   _editField(
                     controllers['a_birr_pro_activation']!,
+                    'A-Birr Recruitment',
+                  ),
+                  _editField(
+                    controllers['a_birr_activation']!,
                     'A-Birr Activation',
                   ),
                   _editField(
                     controllers['atm_card_activation']!,
+                    'Card Recruitment',
+                  ),
+                  _editField(
+                    controllers['card_activation']!,
                     'Card Activation',
                   ),
                   _editField(
@@ -299,8 +322,14 @@ class _BranchManagerReportsScreenState extends State<BranchManagerReportsScreen>
       'a_birr_pro_activation': TextEditingController(
         text: (report['a_birr_pro_activation'] ?? '').toString(),
       ),
+      'a_birr_activation': TextEditingController(
+        text: (report['a_birr_activation'] ?? '').toString(),
+      ),
       'atm_card_activation': TextEditingController(
         text: (report['atm_card_activation'] ?? '').toString(),
+      ),
+      'card_activation': TextEditingController(
+        text: (report['card_activation'] ?? '').toString(),
       ),
       'biller_activation': TextEditingController(
         text: (report['biller_activation'] ?? '').toString(),
@@ -362,10 +391,18 @@ class _BranchManagerReportsScreenState extends State<BranchManagerReportsScreen>
                   _editField(controllers['customer_base']!, 'Customer Base'),
                   _editField(
                     controllers['a_birr_pro_activation']!,
+                    'A-Birr Recruitment',
+                  ),
+                  _editField(
+                    controllers['a_birr_activation']!,
                     'A-Birr Activation',
                   ),
                   _editField(
                     controllers['atm_card_activation']!,
+                    'Card Recruitment',
+                  ),
+                  _editField(
+                    controllers['card_activation']!,
                     'Card Activation',
                   ),
                   _editField(
@@ -674,13 +711,18 @@ class _BranchManagerReportsScreenState extends State<BranchManagerReportsScreen>
                     _detailSection('Digital Activations', [
                       _detailRow('Customer Base', report['customer_base']),
                       _detailRow(
-                        'A-Birr Activation',
+                        'A-Birr Recruitment',
                         report['a_birr_pro_activation'],
                       ),
                       _detailRow(
-                        'Card Activation',
+                        'A-Birr Activation',
+                        report['a_birr_activation'],
+                      ),
+                      _detailRow(
+                        'Card Recruitment',
                         report['atm_card_activation'],
                       ),
+                      _detailRow('Card Activation', report['card_activation']),
                       _detailRow(
                         'Biller Activation',
                         report['biller_activation'],
@@ -756,16 +798,14 @@ class _BranchManagerReportsScreenState extends State<BranchManagerReportsScreen>
           ? value.toDouble()
           : double.tryParse(value.toString());
       if (v != null) {
-        if (isAmount) {
-          final parts = v.toStringAsFixed(2).split('.');
-          final intPart = parts[0].replaceAllMapped(
-            RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
-            (m) => '${m[1]},',
-          );
-          display = '$intPart.${parts[1]}';
-        } else {
-          display = v == 0 ? '0' : v.toInt().toString();
-        }
+        // Always whole number, comma-separated, NO decimal places
+        final intVal = v.toInt();
+        final abs = intVal.abs();
+        final formatted = abs.toString().replaceAllMapped(
+          RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
+          (m) => '${m[1]},',
+        );
+        display = intVal < 0 ? '-$formatted' : formatted;
       } else {
         display = value.toString();
       }
@@ -809,18 +849,42 @@ class _BranchManagerReportsScreenState extends State<BranchManagerReportsScreen>
     return Scaffold(
       backgroundColor: AppTheme.backgroundLight,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0A1628),
+        backgroundColor: AppTheme.primary,
         elevation: 1,
-        iconTheme: const IconThemeData(color: Color(0xFFFF8C00)),
-        title: Text(
-          'Report Management',
-          style: GoogleFonts.inter(
-            fontWeight: FontWeight.w700,
-            fontSize: 17,
-            color: AppTheme.textPrimary,
-          ),
+        iconTheme: const IconThemeData(color: Colors.white),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Report Management',
+              style: GoogleFonts.inter(
+                fontWeight: FontWeight.w700,
+                fontSize: 17,
+                color: Colors.white,
+              ),
+            ),
+            if (_isDirectorOrAreaManager)
+              Text(
+                SupabaseService.instance.directorSelectedBranch ??
+                    'All Branches',
+                style: GoogleFonts.inter(fontSize: 11, color: Colors.white70),
+              ),
+          ],
         ),
         actions: [
+          if (_isDirectorOrAreaManager)
+            IconButton(
+              onPressed: () => _showDirectorBranchSelector(),
+              icon: const Icon(Icons.filter_list_rounded, color: Colors.white),
+              tooltip: 'Select Branch',
+            ),
+          // Layout editor — hussienh only
+          if (SupabaseService.instance.currentUser?.isSuperAdmin == true)
+            IconButton(
+              onPressed: () => _openLayoutEditor(),
+              icon: const Icon(Icons.table_chart_rounded, color: Colors.white),
+              tooltip: 'Edit Report Layout',
+            ),
           IconButton(
             onPressed: () =>
                 context.push(AppRoutes.performerRankingReportScreen),
@@ -840,15 +904,15 @@ class _BranchManagerReportsScreenState extends State<BranchManagerReportsScreen>
           ),
           IconButton(
             onPressed: _loadReports,
-            icon: const Icon(Icons.refresh_rounded, color: AppTheme.primary),
+            icon: const Icon(Icons.refresh_rounded, color: Colors.white),
             tooltip: 'Refresh',
           ),
         ],
         bottom: TabBar(
           controller: _tabController,
-          labelColor: AppTheme.primary,
-          unselectedLabelColor: Colors.grey,
-          indicatorColor: AppTheme.primary,
+          labelColor: Colors.white,
+          unselectedLabelColor: Colors.white60,
+          indicatorColor: Colors.white,
           tabs: const [
             Tab(text: 'Employee Reports'),
             Tab(text: 'Audit Log'),
@@ -858,6 +922,140 @@ class _BranchManagerReportsScreenState extends State<BranchManagerReportsScreen>
       body: TabBarView(
         controller: _tabController,
         children: [_buildReportsTab(filtered), const _AuditLogTab()],
+      ),
+    );
+  }
+
+  Future<void> _showDirectorBranchSelector() async {
+    // Load authorized branches for this user (area manager = assigned only, director = all)
+    final authorizedBranches = await SupabaseService.instance
+        .getBranchSelectorOptions();
+    final branches = ['All Branches', ...authorizedBranches];
+    final currentBranch = SupabaseService.instance.directorSelectedBranch;
+    final currentLabel = currentBranch ?? 'All Branches';
+
+    if (!mounted) return;
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            Icon(Icons.account_tree_rounded, color: AppTheme.primary, size: 22),
+            const SizedBox(width: 8),
+            Text(
+              'Select Branch',
+              style: GoogleFonts.inter(
+                fontWeight: FontWeight.w700,
+                fontSize: 16,
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: branches.map((b) {
+            final isSelected = b == currentLabel;
+            return ListTile(
+              dense: true,
+              leading: Icon(
+                isSelected
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_unchecked,
+                color: isSelected ? AppTheme.primary : Colors.grey,
+                size: 20,
+              ),
+              title: Text(
+                b,
+                style: GoogleFonts.inter(
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                  fontSize: 14,
+                ),
+              ),
+              onTap: () => Navigator.pop(ctx, b),
+            );
+          }).toList(),
+        ),
+      ),
+    );
+
+    if (selected != null && mounted) {
+      SupabaseService.instance.setDirectorBranch(
+        selected == 'All Branches' ? null : selected,
+      );
+      setState(() {});
+      _loadReports();
+    }
+  }
+
+  void _openLayoutEditor() {
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Edit Report Layout',
+                style: GoogleFonts.inter(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 16,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Select which report layout to customize',
+                style: GoogleFonts.inter(
+                  fontSize: 12,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 16),
+              ...[
+                ('kpi_report', 'KPI Report', Icons.bar_chart_rounded),
+                ('team_report', 'Team Report', Icons.groups_rounded),
+                (
+                  'employee_activity',
+                  'Employee Activity Report',
+                  Icons.person_search_rounded,
+                ),
+                (
+                  'performer_ranking',
+                  'Performer Ranking Report',
+                  Icons.emoji_events_rounded,
+                ),
+              ].map((entry) {
+                final (type, title, icon) = entry;
+                return ListTile(
+                  leading: Icon(icon, color: AppTheme.primary),
+                  title: Text(
+                    title,
+                    style: GoogleFonts.inter(fontWeight: FontWeight.w600),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => ReportLayoutEditorScreen(
+                          reportType: type,
+                          reportTitle: title,
+                        ),
+                      ),
+                    );
+                  },
+                );
+              }),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1145,13 +1343,13 @@ class _BranchManagerReportsScreenState extends State<BranchManagerReportsScreen>
                   ),
                   const SizedBox(width: 8),
                   _miniStat(
-                    'A-Birr',
+                    'A-Birr Rec',
                     (report['a_birr_pro_activation'] ?? 0).toString(),
                     Colors.orange.shade700,
                   ),
                   const SizedBox(width: 8),
                   _miniStat(
-                    'Card',
+                    'Card Rec',
                     (report['atm_card_activation'] ?? 0).toString(),
                     Colors.purple.shade700,
                   ),
@@ -1165,12 +1363,14 @@ class _BranchManagerReportsScreenState extends State<BranchManagerReportsScreen>
   }
 
   String _fmtAmount(double v) {
-    final parts = v.toStringAsFixed(2).split('.');
-    final intPart = parts[0].replaceAllMapped(
+    // Comma-separated whole number, no decimal places
+    final intVal = v.toInt();
+    final abs = intVal.abs();
+    final formatted = abs.toString().replaceAllMapped(
       RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
       (m) => '${m[1]},',
     );
-    return '$intPart.${parts[1]}';
+    return intVal < 0 ? '-$formatted' : formatted;
   }
 
   Widget _miniStat(String label, String value, Color color) {

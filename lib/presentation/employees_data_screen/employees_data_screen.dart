@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
-import '../../widgets/watermark_background.dart';
 
 class EmployeesDataScreen extends StatefulWidget {
   const EmployeesDataScreen({super.key});
@@ -25,7 +24,8 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    final isHussienh = _currentUser?.isSuperAdmin ?? false;
+    _tabController = TabController(length: isHussienh ? 2 : 1, vsync: this);
     _loadData();
   }
 
@@ -42,11 +42,21 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
       _error = null;
     });
     try {
+      // hussienh (super_admin) Employees tab: show ONLY Arsi Negele employees
       final emps = await SupabaseService.instance.getEmployeesForBranch();
+      final isHussienh = _currentUser?.isSuperAdmin ?? false;
+      final filteredEmps = isHussienh
+          ? emps.where((e) {
+              final branch = (e['branch']?.toString() ?? '').toLowerCase();
+              return branch.contains('arsi negele') ||
+                  branch.contains('arsinegele');
+            }).toList()
+          : emps;
+
       final creds = await SupabaseService.instance.getEmployeeCredentials();
       if (mounted) {
         setState(() {
-          _employees = emps;
+          _employees = filteredEmps;
           _credentials = creds;
           _isLoading = false;
         });
@@ -63,11 +73,16 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
 
   @override
   Widget build(BuildContext context) {
-    final isManager = _currentUser?.isManager ?? false;
+    final isManager =
+        (_currentUser?.isManager ?? false) ||
+        (_currentUser?.isDirector ?? false) ||
+        (_currentUser?.isSuperAdmin ?? false);
     final isAdmin =
         _currentUser?.role == 'admin' ||
         _currentUser?.role == 'hr_admin' ||
         _currentUser?.role == 'system_admin';
+    // Credentials tab only for hussienh
+    final isHussienh = _currentUser?.isSuperAdmin ?? false;
 
     return Scaffold(
       backgroundColor: AppTheme.backgroundLight,
@@ -91,9 +106,16 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
             fontWeight: FontWeight.w700,
             fontSize: 13,
           ),
-          tabs: const [
-            Tab(text: 'Employees', icon: Icon(Icons.people_rounded, size: 18)),
-            Tab(text: 'Credentials', icon: Icon(Icons.key_rounded, size: 18)),
+          tabs: [
+            const Tab(
+              text: 'Employees',
+              icon: Icon(Icons.people_rounded, size: 18),
+            ),
+            if (isHussienh)
+              const Tab(
+                text: 'Credentials',
+                icon: Icon(Icons.key_rounded, size: 18),
+              ),
           ],
         ),
         actions: [
@@ -109,36 +131,34 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
           ),
         ],
       ),
-      body: WatermarkBackground(
-        child: _isLoading
-            ? const Center(child: CircularProgressIndicator())
-            : _error != null
-            ? Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.error_outline, color: AppTheme.error, size: 48),
-                    const SizedBox(height: 12),
-                    Text(
-                      _error!,
-                      style: GoogleFonts.inter(color: AppTheme.error),
-                    ),
-                    const SizedBox(height: 12),
-                    ElevatedButton(
-                      onPressed: _loadData,
-                      child: const Text('Retry'),
-                    ),
-                  ],
-                ),
-              )
-            : TabBarView(
-                controller: _tabController,
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+          ? Center(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  _buildEmployeesTab(isManager || isAdmin),
-                  _buildCredentialsTab(isManager || isAdmin),
+                  Icon(Icons.error_outline, color: AppTheme.error, size: 48),
+                  const SizedBox(height: 12),
+                  Text(
+                    _error!,
+                    style: GoogleFonts.inter(color: AppTheme.error),
+                  ),
+                  const SizedBox(height: 12),
+                  ElevatedButton(
+                    onPressed: _loadData,
+                    child: const Text('Retry'),
+                  ),
                 ],
               ),
-      ),
+            )
+          : TabBarView(
+              controller: _tabController,
+              children: [
+                _buildEmployeesTab(isManager || isAdmin),
+                if (isHussienh) _buildCredentialsTab(isHussienh),
+              ],
+            ),
     );
   }
 
@@ -197,6 +217,9 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
     final role = emp['role']?.toString() ?? 'staff';
     final branch = emp['branch']?.toString() ?? '';
     final position = emp['position']?.toString() ?? '';
+    final staffId = emp['staff_id']?.toString() ?? '';
+    final phone = emp['phone']?.toString() ?? '';
+    final email = emp['email']?.toString() ?? '';
 
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
@@ -237,7 +260,7 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
                         ),
                       ),
                       Text(
-                        '@$username',
+                        '@$username${staffId.isNotEmpty ? ' · ID: $staffId' : ''}',
                         style: GoogleFonts.inter(
                           fontSize: 12,
                           color: AppTheme.textSecondary,
@@ -285,6 +308,64 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
                   _infoChip(Icons.work_rounded, position),
               ],
             ),
+            // Phone and Email contact info
+            if (phone.isNotEmpty || email.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: Colors.teal.withAlpha(12),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.teal.withAlpha(50)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (phone.isNotEmpty)
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.phone_rounded,
+                            size: 13,
+                            color: Colors.teal.shade700,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            phone,
+                            style: GoogleFonts.inter(
+                              fontSize: 12,
+                              color: Colors.teal.shade800,
+                            ),
+                          ),
+                        ],
+                      ),
+                    if (phone.isNotEmpty && email.isNotEmpty)
+                      const SizedBox(height: 4),
+                    if (email.isNotEmpty)
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.email_rounded,
+                            size: 13,
+                            color: Colors.teal.shade700,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              email,
+                              style: GoogleFonts.inter(
+                                fontSize: 12,
+                                color: Colors.teal.shade800,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
+            ],
             if (canManage) ...[
               const SizedBox(height: 10),
               const Divider(height: 1),
@@ -296,6 +377,13 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
                     label: 'Edit',
                     color: AppTheme.primary,
                     onTap: () => _showEditEmployeeDialog(context, emp),
+                  ),
+                  const SizedBox(width: 8),
+                  _actionBtn(
+                    icon: Icons.contact_phone_rounded,
+                    label: 'Contact',
+                    color: Colors.teal,
+                    onTap: () => _showEditContactDialog(context, emp),
                   ),
                   const SizedBox(width: 8),
                   _actionBtn(
@@ -603,6 +691,7 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
   void _showAddEmployeeDialog(BuildContext context) {
     final fullNameCtrl = TextEditingController();
     final positionCtrl = TextEditingController();
+    final staffIdCtrl = TextEditingController();
     String selectedTeam = 'Team A';
     String selectedRole = 'staff';
     final formKey = GlobalKey<FormState>();
@@ -645,6 +734,16 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
                     ),
                     const SizedBox(height: 12),
                     TextFormField(
+                      controller: staffIdCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Staff ID',
+                        hintText: 'e.g. 12345',
+                        border: OutlineInputBorder(),
+                        prefixIcon: Icon(Icons.badge_outlined),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
                       controller: positionCtrl,
                       decoration: const InputDecoration(
                         labelText: 'Position',
@@ -657,7 +756,7 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
                     DropdownButtonFormField<String>(
                       initialValue: selectedTeam,
                       decoration: const InputDecoration(
-                        labelText: 'Team',
+                        labelText: 'Team *',
                         border: OutlineInputBorder(),
                         prefixIcon: Icon(Icons.groups_rounded),
                       ),
@@ -678,7 +777,7 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
                     DropdownButtonFormField<String>(
                       initialValue: selectedRole,
                       decoration: const InputDecoration(
-                        labelText: 'Role',
+                        labelText: 'Role *',
                         border: OutlineInputBorder(),
                         prefixIcon: Icon(Icons.badge_rounded),
                       ),
@@ -710,7 +809,7 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              'Username and password will be auto-generated.\nDefault password: 1211',
+                              'Username is auto-generated from name.\nDefault password: 1211\nEmployee will be added to the selected Team Report automatically.',
                               style: GoogleFonts.inter(
                                 fontSize: 11,
                                 color: Colors.blue.shade700,
@@ -742,26 +841,32 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
                             team: selectedTeam,
                             role: selectedRole,
                             position: positionCtrl.text.trim(),
+                            staffId: staffIdCtrl.text.trim(),
                           );
                       if (!ctx.mounted) return;
                       Navigator.pop(ctx);
                       if (result['success'] == true) {
-                        _loadData();
-                        _showCredentialsCreatedDialog(
-                          context,
-                          username: result['username'] ?? '',
-                          password: result['password'] ?? '1211',
-                          fullName: fullNameCtrl.text.trim(),
-                        );
+                        await _loadData();
+                        if (mounted) {
+                          _showCredentialsCreatedDialog(
+                            context,
+                            username: result['username'] ?? '',
+                            password: result['password'] ?? '1211',
+                            fullName: fullNameCtrl.text.trim(),
+                            team: selectedTeam,
+                          );
+                        }
                       } else {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              result['error'] ?? 'Failed to add employee',
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                result['error'] ?? 'Failed to add employee',
+                              ),
+                              backgroundColor: AppTheme.error,
                             ),
-                            backgroundColor: AppTheme.error,
-                          ),
-                        );
+                          );
+                        }
                       }
                     },
               icon: isSaving
@@ -791,6 +896,7 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
     required String username,
     required String password,
     required String fullName,
+    String team = '',
   }) {
     showDialog(
       context: context,
@@ -800,7 +906,7 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
             const Icon(Icons.check_circle_rounded, color: Colors.green),
             const SizedBox(width: 8),
             Text(
-              'Employee Added!',
+              'Employee Added Successfully!',
               style: GoogleFonts.inter(fontWeight: FontWeight.w700),
             ),
           ],
@@ -810,9 +916,20 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '$fullName has been added successfully.',
+              '$fullName has been added to your branch.',
               style: GoogleFonts.inter(fontSize: 13),
             ),
+            if (team.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Team: $team — Team Report updated automatically.',
+                style: GoogleFonts.inter(
+                  fontSize: 12,
+                  color: Colors.green.shade700,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             Text(
               'Auto-Generated Credentials:',
@@ -923,6 +1040,9 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
     final positionCtrl = TextEditingController(
       text: emp['position']?.toString() ?? '',
     );
+    final staffIdCtrl = TextEditingController(
+      text: emp['staff_id']?.toString() ?? '',
+    );
     String selectedTeam = emp['team']?.toString() ?? 'Team A';
     String selectedRole = emp['role']?.toString() ?? 'staff';
     final formKey = GlobalKey<FormState>();
@@ -961,6 +1081,15 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
                       validator: (v) => (v == null || v.trim().isEmpty)
                           ? 'Full name is required'
                           : null,
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: staffIdCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Staff ID',
+                        border: OutlineInputBorder(),
+                        prefixIcon: Icon(Icons.badge_outlined),
+                      ),
                     ),
                     const SizedBox(height: 12),
                     TextFormField(
@@ -1026,6 +1155,7 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
                   : () async {
                       if (!formKey.currentState!.validate()) return;
                       setDialogState(() => isSaving = true);
+                      final oldTeam = emp['team']?.toString() ?? '';
                       final success = await SupabaseService.instance
                           .updateEmployee(
                             id: emp['id']?.toString() ?? '',
@@ -1033,27 +1163,199 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
                             team: selectedTeam,
                             role: selectedRole,
                             position: positionCtrl.text.trim(),
+                            staffId: staffIdCtrl.text.trim(),
                           );
                       if (!ctx.mounted) return;
-                      Navigator.pop(ctx);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            success
-                                ? 'Employee updated successfully'
-                                : 'Failed to update employee',
+                      setDialogState(() => isSaving = false);
+                      if (success) {
+                        Navigator.pop(ctx);
+                        await _loadData();
+                        if (mounted) {
+                          final teamChanged = oldTeam != selectedTeam;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                teamChanged
+                                    ? 'Employee updated. Moved from $oldTeam → $selectedTeam. Team Reports updated.'
+                                    : 'Employee updated successfully',
+                              ),
+                              backgroundColor: Colors.green,
+                              duration: const Duration(seconds: 4),
+                            ),
+                          );
+                        }
+                      } else {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Failed to update employee. Check your connection and try again.',
+                            ),
+                            backgroundColor: Colors.red,
+                            duration: Duration(seconds: 4),
                           ),
-                          backgroundColor: success
-                              ? Colors.green
-                              : AppTheme.error,
-                        ),
-                      );
-                      if (success) _loadData();
+                        );
+                      }
                     },
-              icon: const Icon(Icons.save_rounded, size: 16),
+              icon: isSaving
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.save_rounded, size: 16),
               label: Text(isSaving ? 'Saving...' : 'Save Changes'),
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppTheme.primary,
+                foregroundColor: Colors.white,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ── EDIT CONTACT DIALOG (Phone + Email) ──────────────────────────────────
+  void _showEditContactDialog(BuildContext context, Map<String, dynamic> emp) {
+    final phoneCtrl = TextEditingController(
+      text: emp['phone']?.toString() ?? '',
+    );
+    final emailCtrl = TextEditingController(
+      text: emp['email']?.toString() ?? '',
+    );
+    bool isSaving = false;
+    String? dialogError;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Row(
+            children: [
+              Icon(Icons.contact_phone_rounded, color: Colors.teal),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Edit Contact — ${emp['full_name'] ?? ''}',
+                  style: GoogleFonts.inter(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 15,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (dialogError != null)
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    margin: const EdgeInsets.only(bottom: 12),
+                    decoration: BoxDecoration(
+                      color: AppTheme.error.withAlpha(20),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      dialogError!,
+                      style: GoogleFonts.inter(
+                        color: AppTheme.error,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                TextFormField(
+                  controller: phoneCtrl,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(
+                    labelText: 'Phone (optional)',
+                    border: OutlineInputBorder(),
+                    prefixIcon: Icon(Icons.phone_rounded),
+                    hintText: 'e.g. +251911234567',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: emailCtrl,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: const InputDecoration(
+                    labelText: 'Email (optional)',
+                    border: OutlineInputBorder(),
+                    prefixIcon: Icon(Icons.email_rounded),
+                    hintText: 'e.g. employee@awashbank.com',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Both fields are optional. Leave blank to clear.',
+                  style: GoogleFonts.inter(
+                    fontSize: 11,
+                    color: Colors.grey.shade600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: isSaving ? null : () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton.icon(
+              onPressed: isSaving
+                  ? null
+                  : () async {
+                      setDialogState(() {
+                        isSaving = true;
+                        dialogError = null;
+                      });
+                      final success = await SupabaseService.instance
+                          .updateEmployeeContact(
+                            employeeId: emp['id']?.toString() ?? '',
+                            phone: phoneCtrl.text.trim(),
+                            email: emailCtrl.text.trim(),
+                            allowedBranch: emp['branch']?.toString() ?? '',
+                          );
+                      if (!ctx.mounted) return;
+                      setDialogState(() => isSaving = false);
+                      if (success) {
+                        Navigator.pop(ctx);
+                        await _loadData();
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Contact information updated'),
+                              backgroundColor: Colors.teal,
+                            ),
+                          );
+                        }
+                      } else {
+                        setDialogState(
+                          () => dialogError =
+                              'Failed to update contact. You can only edit employees in your own branch.',
+                        );
+                      }
+                    },
+              icon: isSaving
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.save_rounded, size: 16),
+              label: Text(isSaving ? 'Saving...' : 'Save Contact'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.teal,
                 foregroundColor: Colors.white,
               ),
             ),
@@ -1076,7 +1378,7 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
         ),
         content: Text(
           isActive
-              ? 'Deactivate $name? They will be removed from active reports.'
+              ? 'Deactivate $name? They will be removed from active reports and blocked from logging in.'
               : 'Activate $name? They will appear in reports and can log in.',
         ),
         actions: [
@@ -1096,22 +1398,63 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
       ),
     );
     if (confirmed == true) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Row(
+              children: [
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  isActive
+                      ? 'Deactivating employee...'
+                      : 'Activating employee...',
+                ),
+              ],
+            ),
+            duration: const Duration(seconds: 10),
+          ),
+        );
+      }
       final success = await SupabaseService.instance.setEmployeeActiveStatus(
         id: emp['id']?.toString() ?? '',
         isActive: !isActive,
       );
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              success
-                  ? 'Employee ${!isActive ? 'activated' : 'deactivated'}'
-                  : 'Failed to update status',
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+        if (success) {
+          await _loadData();
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  !isActive
+                      ? '$name activated successfully'
+                      : '$name deactivated — removed from active reports and login blocked',
+                ),
+                backgroundColor: Colors.green,
+                duration: const Duration(seconds: 4),
+              ),
+            );
+          }
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Failed to ${isActive ? 'deactivate' : 'activate'} $name. Please try again.',
+              ),
+              backgroundColor: AppTheme.error,
+              duration: const Duration(seconds: 4),
             ),
-            backgroundColor: success ? Colors.green : AppTheme.error,
-          ),
-        );
-        if (success) _loadData();
+          );
+        }
       }
     }
   }
@@ -1122,6 +1465,7 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
     Map<String, dynamic> emp,
   ) async {
     final name = emp['full_name']?.toString() ?? '';
+    final team = emp['team']?.toString() ?? '';
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -1144,16 +1488,33 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
             Container(
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: Colors.red.withAlpha(15),
+                color: Colors.orange.withAlpha(15),
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: Colors.red.withAlpha(60)),
+                border: Border.all(color: Colors.orange.withAlpha(60)),
               ),
-              child: Text(
-                'Historical reports will be preserved for audit purposes.',
-                style: GoogleFonts.inter(
-                  fontSize: 11,
-                  color: Colors.red.shade700,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'This will:',
+                    style: GoogleFonts.inter(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.orange.shade800,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '• Remove $name from the Employees list\n'
+                    '• Remove from $team Report\n'
+                    '• Block login and new activity submissions\n'
+                    '• Preserve historical activity records',
+                    style: GoogleFonts.inter(
+                      fontSize: 11,
+                      color: Colors.orange.shade800,
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
@@ -1175,19 +1536,57 @@ class _EmployeesDataScreenState extends State<EmployeesDataScreen>
       ),
     );
     if (confirmed == true) {
+      // Show loading indicator
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Row(
+              children: [
+                SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                ),
+                SizedBox(width: 12),
+                Text('Deleting employee...'),
+              ],
+            ),
+            duration: Duration(seconds: 10),
+          ),
+        );
+      }
+
       final success = await SupabaseService.instance.deleteEmployee(
         id: emp['id']?.toString() ?? '',
       );
+
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              success ? 'Employee deleted' : 'Failed to delete employee',
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+        if (success) {
+          await _loadData();
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  '$name deleted successfully. Removed from $team Report.',
+                ),
+                backgroundColor: Colors.green,
+                duration: const Duration(seconds: 4),
+              ),
+            );
+          }
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Failed to delete $name. Please try again.'),
+              backgroundColor: AppTheme.error,
+              duration: const Duration(seconds: 4),
             ),
-            backgroundColor: success ? Colors.green : AppTheme.error,
-          ),
-        );
-        if (success) _loadData();
+          );
+        }
       }
     }
   }

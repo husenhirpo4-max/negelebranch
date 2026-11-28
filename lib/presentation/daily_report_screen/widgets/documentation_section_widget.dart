@@ -6,14 +6,21 @@ class DocumentationSectionWidget extends StatelessWidget {
   final TextEditingController signatureCapturedCtrl;
   final TextEditingController eSchoolCtrl;
 
+  /// Built-in field keys hidden by hussienh (inactive / not on employee forms)
+  final Set<String> hiddenFields;
+
   const DocumentationSectionWidget({
     super.key,
     required this.signatureCapturedCtrl,
     required this.eSchoolCtrl,
+    this.hiddenFields = const {},
   });
 
   @override
   Widget build(BuildContext context) {
+    final showSignature = !hiddenFields.contains('signature_captured');
+    final showESchool = !hiddenFields.contains('e_school');
+    if (!showSignature && !showESchool) return const SizedBox.shrink();
     final theme = Theme.of(context);
     return Container(
       decoration: BoxDecoration(
@@ -79,40 +86,61 @@ class DocumentationSectionWidget extends StatelessWidget {
             padding: const EdgeInsets.all(16),
             child: Row(
               children: [
-                Expanded(
-                  child: TextFormField(
-                    controller: signatureCapturedCtrl,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    decoration: const InputDecoration(
-                      labelText: 'Signature Captured',
-                      hintText: '0',
-                      prefixIcon: Icon(
-                        Icons.draw_rounded,
-                        color: AppTheme.success,
-                        size: 18,
+                if (showSignature)
+                  Expanded(
+                    child: TextFormField(
+                      controller: signatureCapturedCtrl,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(3),
+                      ],
+                      decoration: const InputDecoration(
+                        labelText: 'Signature Captured',
+                        hintText: '0',
+                        helperText: 'Max 999',
+                        prefixIcon: Icon(
+                          Icons.draw_rounded,
+                          color: AppTheme.success,
+                          size: 18,
+                        ),
                       ),
+                      validator: (v) {
+                        if (v == null || v.isEmpty) return null;
+                        final n = int.tryParse(v);
+                        if (n == null || n > 999) return 'Max value is 999';
+                        return null;
+                      },
                     ),
                   ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextFormField(
-                    controller: eSchoolCtrl,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    decoration: const InputDecoration(
-                      labelText: 'E-School',
-                      hintText: '0',
-                      helperText: 'Enrollments',
-                      prefixIcon: Icon(
-                        Icons.school_rounded,
-                        color: AppTheme.secondary,
-                        size: 18,
+                if (showSignature && showESchool) const SizedBox(width: 12),
+                if (showESchool)
+                  Expanded(
+                    child: TextFormField(
+                      controller: eSchoolCtrl,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.digitsOnly,
+                        LengthLimitingTextInputFormatter(3),
+                      ],
+                      decoration: const InputDecoration(
+                        labelText: 'E-School',
+                        hintText: '0',
+                        helperText: 'Enrollments (max 999)',
+                        prefixIcon: Icon(
+                          Icons.school_rounded,
+                          color: AppTheme.secondary,
+                          size: 18,
+                        ),
                       ),
+                      validator: (v) {
+                        if (v == null || v.isEmpty) return null;
+                        final n = int.tryParse(v);
+                        if (n == null || n > 999) return 'Max value is 999';
+                        return null;
+                      },
                     ),
                   ),
-                ),
               ],
             ),
           ),

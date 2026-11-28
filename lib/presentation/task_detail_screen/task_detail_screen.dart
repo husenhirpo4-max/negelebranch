@@ -167,11 +167,12 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
           fileName: fileName,
         );
         if (filePath != null) {
-          await Share.shareXFiles(
-            [XFile(filePath, mimeType: 'image/png')],
-            text:
-                'Task Assignment: $taskTitle\nA/Negele Branch – Daily Activity',
-            subject: 'Task Assignment – $taskTitle',
+          await SharePlus.instance.share(
+            ShareParams(
+              text: 'Task Assignment: $taskTitle\nA/Negele Branch – Awash Bank',
+              files: [XFile(filePath, mimeType: 'image/png')],
+              subject: 'Task Assignment – $taskTitle',
+            ),
           );
         }
       }
@@ -202,24 +203,8 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     final descCtrl = TextEditingController(
       text: task['description']?.toString() ?? '',
     );
-
-    // Ensure priority is a valid value from the list
-    const validPriorities = ['Normal', 'Important', 'Urgent'];
     String priority = task['priority']?.toString() ?? 'Normal';
-    if (!validPriorities.contains(priority)) priority = 'Normal';
-
-    // Ensure status is a valid value from the list
-    const validStatuses = [
-      'Pending',
-      'In Progress',
-      'Completed',
-      'Pending Review',
-      'Returned',
-      'Expired',
-    ];
     String status = task['status']?.toString() ?? 'Pending';
-    if (!validStatuses.contains(status)) status = 'Pending';
-
     final remarksCtrl = TextEditingController();
 
     showDialog(
@@ -288,7 +273,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                       vertical: 10,
                     ),
                   ),
-                  items: validPriorities
+                  items: ['Normal', 'Important', 'Urgent']
                       .map((p) => DropdownMenuItem(value: p, child: Text(p)))
                       .toList(),
                   onChanged: (v) =>
@@ -311,9 +296,19 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                       vertical: 10,
                     ),
                   ),
-                  items: validStatuses
-                      .map((s) => DropdownMenuItem(value: s, child: Text(s)))
-                      .toList(),
+                  items:
+                      [
+                            'Pending',
+                            'In Progress',
+                            'Completed',
+                            'Pending Review',
+                            'Returned',
+                            'Expired',
+                          ]
+                          .map(
+                            (s) => DropdownMenuItem(value: s, child: Text(s)),
+                          )
+                          .toList(),
                   onChanged: (v) => setDialogState(() => status = v ?? status),
                 ),
                 const SizedBox(height: 12),
@@ -349,59 +344,34 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
               ),
               onPressed: () async {
                 Navigator.pop(ctx);
-                try {
-                  final success = await SupabaseService.instance
-                      .managerUpdateTask(
-                        taskId: widget.task['id']?.toString() ?? '',
-                        updates: {
-                          'title': titleCtrl.text.trim(),
-                          'description': descCtrl.text.trim(),
-                          'priority': priority,
-                          'status': status,
-                        },
-                        notes: remarksCtrl.text.trim(),
-                      );
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          success
-                              ? 'Task updated successfully'
-                              : 'Unable to complete this action. Please try again or contact the administrator.',
-                        ),
-                        backgroundColor: success
-                            ? AppTheme.success
-                            : Colors.red,
-                        behavior: SnackBarBehavior.floating,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
+                final success = await SupabaseService.instance
+                    .managerUpdateTask(
+                      taskId: widget.task['id']?.toString() ?? '',
+                      updates: {
+                        'title': titleCtrl.text.trim(),
+                        'description': descCtrl.text.trim(),
+                        'priority': priority,
+                        'status': status,
+                      },
+                      notes: remarksCtrl.text.trim(),
                     );
-                    if (success) {
-                      setState(() {
-                        widget.task['title'] = titleCtrl.text.trim();
-                        widget.task['description'] = descCtrl.text.trim();
-                        widget.task['priority'] = priority;
-                        widget.task['status'] = status;
-                      });
-                      _loadAuditLog();
-                    }
-                  }
-                } catch (e) {
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: const Text(
-                          'Unable to complete this action. Please try again or contact the administrator.',
-                        ),
-                        backgroundColor: Colors.red,
-                        behavior: SnackBarBehavior.floating,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        success ? 'Task updated successfully' : 'Update failed',
                       ),
-                    );
+                      backgroundColor: success ? AppTheme.success : Colors.red,
+                    ),
+                  );
+                  if (success) {
+                    setState(() {
+                      widget.task['title'] = titleCtrl.text.trim();
+                      widget.task['description'] = descCtrl.text.trim();
+                      widget.task['priority'] = priority;
+                      widget.task['status'] = status;
+                    });
+                    _loadAuditLog();
                   }
                 }
               },
@@ -426,10 +396,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     return Scaffold(
       backgroundColor: AppTheme.backgroundLight,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0A1628),
-        elevation: 0,
-        scrolledUnderElevation: 2,
-        shadowColor: AppTheme.cardShadowColor,
+        backgroundColor: AppTheme.primary,
         iconTheme: const IconThemeData(color: Color(0xFFFF8C00)),
         title: Text(
           'Task Details',

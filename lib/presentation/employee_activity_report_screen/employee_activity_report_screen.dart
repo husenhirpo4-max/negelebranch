@@ -9,7 +9,6 @@ import 'package:share_plus/share_plus.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../theme/app_theme.dart';
 import '../../services/supabase_service.dart';
-import '../../widgets/watermark_background.dart';
 
 import 'employee_activity_report_export_web.dart'
     if (dart.library.io) 'employee_activity_report_export_io.dart';
@@ -29,6 +28,7 @@ class _EmployeeActivityReportScreenState
   bool _isTotalBranch = false; // NEW: Total Branch mode
   DateTime _fromDate = DateTime.now();
   DateTime _toDate = DateTime.now();
+  DateTime _rateDate = DateTime.now(); // Date used for Rate column calculation
 
   // ── State ─────────────────────────────────────────────────────────────────
   bool _isLoading = false;
@@ -37,12 +37,37 @@ class _EmployeeActivityReportScreenState
   List<Map<String, dynamic>> _reportRows = [];
   bool _hasSearched = false;
   String? _error;
+  int _branchEmployeeCount = 0; // for Total Branch threshold scaling
 
   final GlobalKey _reportKey = GlobalKey();
   RealtimeChannel? _realtimeChannel;
 
   bool get _isManager =>
       SupabaseService.instance.currentUser?.isManager ?? false;
+
+  bool get _isDirector =>
+      SupabaseService.instance.currentUser?.isDirector ?? false;
+
+  bool get _isAreaManager =>
+      SupabaseService.instance.currentUser?.isAreaManager ?? false;
+
+  bool get _isSuperAdmin =>
+      SupabaseService.instance.currentUser?.isSuperAdmin ?? false;
+
+  bool get _isDirectorOrAreaManager => _isDirector || _isAreaManager;
+
+  bool get _isManagerOrDirector =>
+      _isManager || _isDirectorOrAreaManager || _isSuperAdmin;
+
+  /// Returns true if the given user is an exception user (no 7-char limit)
+  bool _isExceptionUser(StaffUser? user) {
+    if (user == null) return false;
+    return user.isGirdeg ||
+        user.isRedgir ||
+        user.isBinmar ||
+        user.isAsnwor ||
+        user.isAshada;
+  }
 
   @override
   void initState() {
@@ -66,7 +91,7 @@ class _EmployeeActivityReportScreenState
   }
 
   Future<void> _loadStaffList() async {
-    if (_isManager) {
+    if (_isManagerOrDirector) {
       final list = await SupabaseService.instance.getActiveStaffList();
       if (mounted) {
         setState(() {
@@ -127,6 +152,25 @@ class _EmployeeActivityReportScreenState
     }
   }
 
+  Future<void> _pickRateDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _rateDate,
+      firstDate: DateTime(2024),
+      lastDate: DateTime.now(),
+      helpText: 'Select Date for Rate',
+      builder: (context, child) => Theme(
+        data: Theme.of(
+          context,
+        ).copyWith(colorScheme: ColorScheme.light(primary: AppTheme.primary)),
+        child: child!,
+      ),
+    );
+    if (picked != null) {
+      setState(() => _rateDate = picked);
+    }
+  }
+
   Future<void> _loadReport() async {
     if (!_isTotalBranch && _selectedEmployee == null) return;
     setState(() {
@@ -143,12 +187,17 @@ class _EmployeeActivityReportScreenState
               fromDate: _toDateKey(_fromDate),
               toDate: _toDateKey(_toDate),
             );
+        // Fetch active employee count dynamically for threshold scaling
+        final empCount = await SupabaseService.instance
+            .getActiveEmployeeCount();
+        if (mounted) setState(() => _branchEmployeeCount = empCount);
       } else {
         rows = await SupabaseService.instance.getEmployeeActivityReport(
           employeeUsername: _selectedEmployee!.username,
           fromDate: _toDateKey(_fromDate),
           toDate: _toDateKey(_toDate),
         );
+        if (mounted) setState(() => _branchEmployeeCount = 0);
       }
       if (mounted) {
         setState(() {
@@ -167,65 +216,38 @@ class _EmployeeActivityReportScreenState
   }
 
   // ── Formatting helpers ────────────────────────────────────────────────────
-  String _fmtNum(dynamic value, {bool isAmount = false}) {
+  /// Format a number as comma-separated whole number (no decimal places)
+  String _fmtNum(dynamic value) {
     if (value == null) return 'NV';
     final v = (value is num)
         ? value.toDouble()
         : double.tryParse(value.toString()) ?? 0.0;
     if (v == 0) return 'NV';
-    if (isAmount) {
-      final parts = v.toStringAsFixed(2).split('.');
-      final intPart = parts[0].replaceAllMapped(
-        RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
-        (m) => '${m[1]},',
-      );
-      return '$intPart.${parts[1]}';
-    } else {
-      final intVal = v.toInt();
-      return intVal.toString().replaceAllMapped(
-        RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
-        (m) => '${m[1]},',
-      );
-    }
+    final intVal = v.toInt();
+    final abs = intVal.abs();
+    final formatted = abs.toString().replaceAllMapped(
+      RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
+      (m) => '${m[1]},',
+    );
+    return intVal < 0 ? '-$formatted' : formatted;
   }
 
-  String _fmtNumOrZero(dynamic value, {bool isAmount = false}) {
+  /// Format a number as comma-separated whole number, returning '0' for zero
+  String _fmtNumOrZero(dynamic value) {
     if (value == null) return '0';
     final v = (value is num)
         ? value.toDouble()
         : double.tryParse(value.toString()) ?? 0.0;
-    if (isAmount) {
-      final parts = v.toStringAsFixed(2).split('.');
-      final intPart = parts[0].replaceAllMapped(
-        RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
-        (m) => '${m[1]},',
-      );
-      return '$intPart.${parts[1]}';
-    } else {
-      final intVal = v.toInt();
-      return intVal.toString().replaceAllMapped(
-        RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
-        (m) => '${m[1]},',
-      );
-    }
+    final intVal = v.toInt();
+    final abs = intVal.abs();
+    final formatted = abs.toString().replaceAllMapped(
+      RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
+      (m) => '${m[1]},',
+    );
+    return intVal < 0 ? '-$formatted' : formatted;
   }
 
   String _displayDate(DateTime d) {
-    const months = [
-      '',
-      'January',
-      'February',
-      'March',
-      'April',
-      'May',
-      'June',
-      'July',
-      'August',
-      'September',
-      'October',
-      'November',
-      'December',
-    ];
     return '${d.month}/${d.day}/${d.year}';
   }
 
@@ -254,8 +276,12 @@ class _EmployeeActivityReportScreenState
       'incremental_deposit': 0,
       'cash_collection': 0,
       'customer_base': 0,
-      'a_birr_pro_activation': 0,
+      // A-Birr: combine a_birr_pro_activation + a_birr_activation → A-Birr Recruitment
+      'a_birr_recruitment_combined': 0,
+      // A-Birr Activation: combine a_birr_activation + any other variant → A-Birr Activation
+      'a_birr_activation_combined': 0,
       'atm_card_activation': 0,
+      'card_activation': 0,
       'biller_recruitment': 0,
       'biller_activation': 0,
       'agent_activation': 0,
@@ -264,9 +290,46 @@ class _EmployeeActivityReportScreenState
       'daily_incremental': 0,
     };
     for (final row in _reportRows) {
-      for (final key in totals.keys) {
-        totals[key] = (totals[key] ?? 0) + (row[key] ?? 0).toDouble();
-      }
+      totals['incremental_deposit'] =
+          (totals['incremental_deposit'] ?? 0) +
+          (row['incremental_deposit'] ?? 0).toDouble();
+      totals['cash_collection'] =
+          (totals['cash_collection'] ?? 0) +
+          (row['cash_collection'] ?? 0).toDouble();
+      totals['customer_base'] =
+          (totals['customer_base'] ?? 0) +
+          (row['customer_base'] ?? 0).toDouble();
+      // A-Birr Recruitment = a_birr_pro_activation (stored as recruitment) combined
+      totals['a_birr_recruitment_combined'] =
+          (totals['a_birr_recruitment_combined'] ?? 0) +
+          (row['a_birr_pro_activation'] ?? 0).toDouble();
+      // A-Birr Activation = a_birr_activation combined
+      totals['a_birr_activation_combined'] =
+          (totals['a_birr_activation_combined'] ?? 0) +
+          (row['a_birr_activation'] ?? 0).toDouble();
+      totals['atm_card_activation'] =
+          (totals['atm_card_activation'] ?? 0) +
+          (row['atm_card_activation'] ?? 0).toDouble();
+      totals['card_activation'] =
+          (totals['card_activation'] ?? 0) +
+          (row['card_activation'] ?? 0).toDouble();
+      totals['biller_recruitment'] =
+          (totals['biller_recruitment'] ?? 0) +
+          (row['biller_recruitment'] ?? 0).toDouble();
+      totals['biller_activation'] =
+          (totals['biller_activation'] ?? 0) +
+          (row['biller_activation'] ?? 0).toDouble();
+      totals['agent_activation'] =
+          (totals['agent_activation'] ?? 0) +
+          (row['agent_activation'] ?? 0).toDouble();
+      totals['pos_activation'] =
+          (totals['pos_activation'] ?? 0) +
+          (row['pos_activation'] ?? 0).toDouble();
+      totals['e_school'] =
+          (totals['e_school'] ?? 0) + (row['e_school'] ?? 0).toDouble();
+      totals['daily_incremental'] =
+          (totals['daily_incremental'] ?? 0) +
+          (row['daily_incremental'] ?? 0).toDouble();
     }
     return totals;
   }
@@ -404,9 +467,12 @@ class _EmployeeActivityReportScreenState
   ) async {
     try {
       final xFile = XFile.fromData(bytes, mimeType: mimeType, name: fileName);
-      await Share.shareXFiles(
-        [xFile],
-        text: 'Employee Activity Report - ${_selectedEmployee?.fullName ?? ''}',
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [xFile],
+          text:
+              'Employee Activity Report - ${_selectedEmployee?.fullName ?? ''}',
+        ),
       );
     } catch (_) {
       if (mounted) {
@@ -487,15 +553,13 @@ class _EmployeeActivityReportScreenState
       'Employee,${_selectedEmployee?.fullName ?? ''},From,${_toDateKey(_fromDate)},To,${_toDateKey(_toDate)}',
     );
     sb.writeln(
-      'KPI,Since Feb 2026,${_displayDate(_fromDate)} - ${_displayDate(_toDate)},1 Day Report,${_displayDateLong(_toDate)},Rate/KPI,%age,NA Total',
+      'KPI,Since Feb 2026,${_displayDate(_fromDate)} - ${_displayDate(_toDate)},${_displayDateLong(_toDate)},Rate',
     );
     final totals = _computeTotals();
     final kpis = _buildKpiDefs();
     for (final kpi in kpis) {
       final sinceVal = totals[kpi.key] ?? 0;
-      sb.writeln(
-        '"${kpi.label}",${_fmtNumOrZero(sinceVal, isAmount: kpi.isAmount)},,,,,,',
-      );
+      sb.writeln('"${kpi.label}",${_fmtNumOrZero(sinceVal)},,');
     }
     return sb.toString();
   }
@@ -506,9 +570,9 @@ class _EmployeeActivityReportScreenState
     return Scaffold(
       backgroundColor: Colors.white,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0A1628),
+        backgroundColor: AppTheme.primary,
         elevation: 1,
-        iconTheme: const IconThemeData(color: Color(0xFFFF8C00)),
+        iconTheme: const IconThemeData(color: Colors.white),
         leading: Navigator.of(context).canPop()
             ? IconButton(
                 onPressed: () => Navigator.of(context).pop(),
@@ -525,15 +589,32 @@ class _EmployeeActivityReportScreenState
                   semanticLabel: 'Awash Bank logo',
                 ),
               ),
-        title: Text(
-          'Activity Report',
-          style: GoogleFonts.inter(
-            fontWeight: FontWeight.w700,
-            color: AppTheme.textPrimary,
-            fontSize: 17,
-          ),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Activity Report',
+              style: GoogleFonts.inter(
+                fontWeight: FontWeight.w700,
+                color: AppTheme.textPrimary,
+                fontSize: 17,
+              ),
+            ),
+            if (_isDirectorOrAreaManager)
+              Text(
+                SupabaseService.instance.directorSelectedBranch ??
+                    'All Branches',
+                style: GoogleFonts.inter(fontSize: 11, color: Colors.white70),
+              ),
+          ],
         ),
         actions: [
+          if (_isDirectorOrAreaManager)
+            IconButton(
+              onPressed: () => _showDirectorBranchSelector(context),
+              icon: const Icon(Icons.filter_list_rounded, color: Colors.white),
+              tooltip: 'Select Branch',
+            ),
           IconButton(
             onPressed: _hasSearched ? _loadReport : null,
             icon: const Icon(Icons.refresh_rounded, color: AppTheme.primary),
@@ -541,16 +622,81 @@ class _EmployeeActivityReportScreenState
           ),
         ],
       ),
-      body: WatermarkBackground(
-        child: Column(
+      body: Column(
+        children: [
+          _buildFilterPanel(),
+          if (_hasSearched) _buildExportBar(),
+          Expanded(child: _buildBody()),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showDirectorBranchSelector(BuildContext context) async {
+    // Load authorized branches for this user (area manager = assigned only, director = all)
+    final authorizedBranches = await SupabaseService.instance
+        .getBranchSelectorOptions();
+    final branches = ['All Branches', ...authorizedBranches];
+    final currentBranch = SupabaseService.instance.directorSelectedBranch;
+    final currentLabel = currentBranch ?? 'All Branches';
+
+    if (!mounted) return;
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
           children: [
-            _buildFilterPanel(),
-            if (_hasSearched) _buildExportBar(),
-            Expanded(child: _buildBody()),
+            Icon(Icons.account_tree_rounded, color: AppTheme.primary, size: 22),
+            const SizedBox(width: 8),
+            Text(
+              'Select Branch',
+              style: GoogleFonts.inter(
+                fontWeight: FontWeight.w700,
+                fontSize: 16,
+              ),
+            ),
           ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: branches.map((b) {
+            final isSelected = b == currentLabel;
+            return ListTile(
+              dense: true,
+              leading: Icon(
+                isSelected
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_unchecked,
+                color: isSelected ? AppTheme.primary : Colors.grey,
+                size: 20,
+              ),
+              title: Text(
+                b,
+                style: GoogleFonts.inter(
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                  fontSize: 14,
+                ),
+              ),
+              onTap: () => Navigator.pop(ctx, b),
+            );
+          }).toList(),
         ),
       ),
     );
+
+    if (selected != null && mounted) {
+      SupabaseService.instance.setDirectorBranch(
+        selected == 'All Branches' ? null : selected,
+      );
+      // Reload staff list for the new branch selection
+      setState(() {
+        _selectedEmployee = null;
+        _staffList = [];
+      });
+      await _loadStaffList();
+      setState(() {});
+    }
   }
 
   Widget _buildFilterPanel() {
@@ -560,8 +706,8 @@ class _EmployeeActivityReportScreenState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Employee dropdown — only shown when not in Total Branch mode
-          if (!_isTotalBranch)
+          // ── Dynamic selector: Branch or Employee ──────────────────────
+          if (_isManagerOrDirector)
             Container(
               decoration: BoxDecoration(
                 color: Colors.white,
@@ -569,79 +715,93 @@ class _EmployeeActivityReportScreenState
               ),
               padding: const EdgeInsets.symmetric(horizontal: 10),
               child: DropdownButtonHideUnderline(
-                child: DropdownButton<StaffUser>(
-                  value: _selectedEmployee,
+                child: DropdownButton<String>(
+                  value: _isTotalBranch
+                      ? '__branch__'
+                      : (_selectedEmployee?.username),
                   hint: Text(
-                    'Select Employee',
+                    'Select Branch or Employee',
                     style: GoogleFonts.inter(
                       fontSize: 13,
                       color: Colors.black54,
                     ),
                   ),
                   isExpanded: true,
-                  items: _staffList.map((s) {
-                    return DropdownMenuItem<StaffUser>(
-                      value: s,
-                      child: Text(
-                        '${s.fullName} (${s.username})',
-                        style: GoogleFonts.inter(fontSize: 13),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    );
-                  }).toList(),
-                  onChanged: _isManager
-                      ? (val) => setState(() => _selectedEmployee = val)
-                      : null,
-                ),
-              ),
-            ),
-          // Total Branch toggle (manager only)
-          if (_isManager) ...[
-            const SizedBox(height: 6),
-            GestureDetector(
-              onTap: () => setState(() {
-                _isTotalBranch = !_isTotalBranch;
-                if (_isTotalBranch) _selectedEmployee = null;
-              }),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: _isTotalBranch
-                      ? const Color(0xFFFF6F00)
-                      : Colors.white.withAlpha(30),
-                  borderRadius: BorderRadius.circular(4),
-                  border: Border.all(
-                    color: _isTotalBranch
-                        ? const Color(0xFFFF6F00)
-                        : Colors.white.withAlpha(80),
-                  ),
-                ),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      _isTotalBranch
-                          ? Icons.check_box_rounded
-                          : Icons.check_box_outline_blank_rounded,
-                      color: Colors.white,
-                      size: 18,
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      'Total Branch (All Active Employees)',
-                      style: GoogleFonts.inter(
-                        fontSize: 13,
-                        color: Colors.white,
-                        fontWeight: FontWeight.w600,
+                  items: [
+                    // Branch option at top
+                    DropdownMenuItem<String>(
+                      value: '__branch__',
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.account_balance_rounded,
+                            size: 16,
+                            color: AppTheme.primary,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '${SupabaseService.instance.currentUser?.branch ?? 'Branch'} (Total)',
+                              style: GoogleFonts.inter(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.primary,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
+                    // Individual employees
+                    ..._staffList.map((s) {
+                      return DropdownMenuItem<String>(
+                        value: s.username,
+                        child: Text(
+                          '${s.fullName} (${s.username})',
+                          style: GoogleFonts.inter(fontSize: 13),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      );
+                    }),
                   ],
+                  onChanged: (val) {
+                    if (val == null) return;
+                    setState(() {
+                      if (val == '__branch__') {
+                        _isTotalBranch = true;
+                        _selectedEmployee = null;
+                      } else {
+                        _isTotalBranch = false;
+                        _selectedEmployee = _staffList.firstWhere(
+                          (s) => s.username == val,
+                          orElse: () => _staffList.first,
+                        );
+                      }
+                    });
+                  },
                 ),
               ),
+            )
+          else
+            // Non-manager: show own name only (read-only)
+            Container(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(4),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+              child: Text(
+                _selectedEmployee != null
+                    ? '${_selectedEmployee!.fullName} (${_selectedEmployee!.username})'
+                    : 'Loading...',
+                style: GoogleFonts.inter(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
-          ],
           const SizedBox(height: 8),
           // From / To date row
           Row(
@@ -1003,10 +1163,25 @@ class _EmployeeActivityReportScreenState
             _infoCell(_displayDate(_fromDate), center: true),
             _infoCell('To', bold: true, center: true),
             _infoCell(_displayDate(_toDate), center: true),
-            _infoCell(
-              _isTotalBranch ? 'Total Branch' : (employee?.fullName ?? ''),
-              bold: true,
-              center: true,
+            // Selected name — contained with ellipsis, never overflows
+            TableCell(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                child: Text(
+                  _isTotalBranch
+                      ? '${SupabaseService.instance.currentUser?.branch ?? 'Branch'} (Total)'
+                      : (employee?.fullName ?? ''),
+                  textAlign: TextAlign.center,
+                  overflow: TextOverflow.ellipsis,
+                  maxLines: 2,
+                  style: const TextStyle(
+                    fontFamily: 'serif',
+                    fontSize: 13.0,
+                    fontWeight: FontWeight.w900,
+                    color: Colors.black,
+                  ),
+                ),
+              ),
             ),
           ],
         ),
@@ -1027,105 +1202,216 @@ class _EmployeeActivityReportScreenState
       singleDayRow = _reportRows.first;
     }
 
+    // Find the row matching _rateDate for the Rate column calculation
+    final rateDateKey = _toDateKey(_rateDate);
+    Map<String, dynamic>? rateDateRow;
+    for (final row in _reportRows) {
+      final rowDate = (row['date'] ?? row['report_date'] ?? '').toString();
+      if (rowDate == rateDateKey) {
+        rateDateRow = row;
+        break;
+      }
+    }
+
+    // When Branch is selected, add a narrow spacing column between Date and Rate.
+    // When an employee is selected, no spacing column.
+    final Map<int, TableColumnWidth> columnWidths = _isTotalBranch
+        ? const {
+            0: FlexColumnWidth(2.8),
+            1: FlexColumnWidth(2.2),
+            2: FlexColumnWidth(1.6),
+            3: FlexColumnWidth(2.4),
+            4: FixedColumnWidth(6), // spacing column
+            5: FlexColumnWidth(2.0),
+          }
+        : const {
+            0: FlexColumnWidth(2.8),
+            1: FlexColumnWidth(2.2),
+            2: FlexColumnWidth(1.6),
+            3: FlexColumnWidth(2.4),
+            4: FlexColumnWidth(2.0),
+          };
+
+    // Build header row
+    final headerChildren = <Widget>[
+      _thCell('KPI'),
+      _thCell('Since Feb,\n2026'),
+      _thCell(
+        _displayDate(_fromDate).split('/')[0] ==
+                _displayDate(_toDate).split('/')[0]
+            ? _monthName(_fromDate.month)
+            : '${_monthName(_fromDate.month)}-${_monthName(_toDate.month)}',
+      ),
+      // 4th column: selectable Date header
+      TableCell(
+        child: GestureDetector(
+          onTap: _pickRateDate,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    _displayDate(_rateDate),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontFamily: 'serif',
+                      fontSize: 13.0,
+                      fontWeight: FontWeight.w900,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 3),
+                const Icon(
+                  Icons.calendar_today,
+                  size: 11,
+                  color: Color(0xFFFFCC80),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ];
+
+    if (_isTotalBranch) {
+      // Spacing column header
+      headerChildren.add(
+        TableCell(child: Container(color: const Color(0xFF1A237E), width: 6)),
+      );
+    }
+
+    headerChildren.add(_thCell('Rate'));
+
     return Table(
       border: TableBorder.all(color: Colors.black, width: 0.5),
-      columnWidths: const {
-        0: FlexColumnWidth(2.8),
-        1: FlexColumnWidth(1.8),
-        2: FlexColumnWidth(1.4),
-        3: FlexColumnWidth(1.6),
-        4: FlexColumnWidth(2.0),
-        5: FlexColumnWidth(1.4),
-        6: FlexColumnWidth(1.0),
-        7: FlexColumnWidth(1.0),
-      },
+      columnWidths: columnWidths,
       children: [
         // ── Column header row ─────────────────────────────────────────────
         TableRow(
           decoration: const BoxDecoration(color: Color(0xFF1A237E)),
-          children: [
-            _thCell('KPI'),
-            _thCell('Since Feb,\n2026'),
-            _thCell(
-              _displayDate(_fromDate).split('/')[0] ==
-                      _displayDate(_toDate).split('/')[0]
-                  ? _monthName(_fromDate.month)
-                  : '${_monthName(_fromDate.month)}-${_monthName(_toDate.month)}',
-            ),
-            _thCell('1 Day\nReport'),
-            _thCell(_displayDateLong(_toDate)),
-            _thCell('Rate/KPI'),
-            _thCell('%age'),
-            _thCell('NA\nTotal'),
-          ],
+          children: headerChildren,
         ),
         // ── KPI rows ──────────────────────────────────────────────────────
         ...kpis.asMap().entries.map((entry) {
           final i = entry.key;
           final kpi = entry.value;
           final sinceVal = totals[kpi.key] ?? 0;
-          final oneDayVal = singleDayRow != null
-              ? (singleDayRow[kpi.key] ?? 0).toDouble()
-              : null;
+
+          // Get the single-day value for the To-date (4th column display)
+          double? oneDayVal;
+          if (singleDayRow != null) {
+            if (kpi.key == 'a_birr_recruitment_combined') {
+              oneDayVal = (singleDayRow['a_birr_pro_activation'] ?? 0)
+                  .toDouble();
+            } else if (kpi.key == 'a_birr_activation_combined') {
+              oneDayVal = (singleDayRow['a_birr_activation'] ?? 0).toDouble();
+            } else {
+              oneDayVal = (singleDayRow[kpi.key] ?? 0).toDouble();
+            }
+          }
+
+          // Get the _rateDate row's value for Rate calculation
+          double rateDayVal = 0.0;
+          if (rateDateRow != null) {
+            if (kpi.key == 'a_birr_recruitment_combined') {
+              rateDayVal = (rateDateRow['a_birr_pro_activation'] ?? 0)
+                  .toDouble();
+            } else if (kpi.key == 'a_birr_activation_combined') {
+              rateDayVal = (rateDateRow['a_birr_activation'] ?? 0).toDouble();
+            } else {
+              rateDayVal = (rateDateRow[kpi.key] ?? 0).toDouble();
+            }
+          }
+
+          // Compute rating from _rateDate's value only
+          final thresholdKey = kpi.thresholdKey;
+          // For branch total mode: scale down to per-employee equivalent for rating
+          final scaledRateDayVal = _isTotalBranch
+              ? ((_branchEmployeeCount > 0)
+                    ? rateDayVal / _branchEmployeeCount
+                    : rateDayVal)
+              : rateDayVal;
+          final rating = SupabaseService.computeKpiRating(
+            scaledRateDayVal,
+            0,
+            kpiKey: thresholdKey,
+          );
 
           final isOrange = i % 2 == 0;
           final rowBg = isOrange ? const Color(0xFFFFF3E0) : Colors.white;
           final labelColor = isOrange ? const Color(0xFFE65100) : Colors.black;
 
-          return TableRow(
-            decoration: BoxDecoration(color: rowBg),
-            children: [
-              // KPI label
-              TableCell(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 5,
-                  ),
-                  child: Text(
-                    kpi.label,
-                    style: GoogleFonts.playfairDisplay(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: labelColor,
-                    ),
+          final rowChildren = <Widget>[
+            // KPI label
+            TableCell(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                child: Text(
+                  kpi.label,
+                  style: GoogleFonts.playfairDisplay(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: labelColor,
                   ),
                 ),
               ),
-              // Since Feb 2026 (cumulative total for period)
-              _tdCell(
-                _fmtNum(sinceVal, isAmount: kpi.isAmount),
-                bold: true,
-                color: const Color(0xFF1565C0),
+            ),
+            // Since Feb 2026 (cumulative total for period)
+            _tdCell(
+              _fmtNum(sinceVal),
+              bold: true,
+              color: const Color(0xFF1565C0),
+            ),
+            // Month column (period total)
+            _tdCell(_fmtNum(sinceVal), color: const Color(0xFF1565C0)),
+            // Date column (single-day value for To-date)
+            _tdCell(
+              oneDayVal != null ? _fmtNumOrZero(oneDayVal) : 'NV',
+              color: const Color(0xFF1565C0),
+            ),
+          ];
+
+          if (_isTotalBranch) {
+            // Narrow spacing cell between Date and Rate
+            rowChildren.add(
+              TableCell(
+                child: Container(color: Colors.grey.shade300, width: 6),
               ),
-              // Month column (same as since for simplicity — period total)
-              _tdCell(
-                _fmtNum(sinceVal, isAmount: kpi.isAmount),
-                color: const Color(0xFF1565C0),
-              ),
-              // 1 Day Report
-              _tdCell(
-                oneDayVal != null
-                    ? _fmtNumOrZero(oneDayVal, isAmount: kpi.isAmount)
-                    : '0',
-              ),
-              // Date column (same as 1 day if single day, else NV)
-              _tdCell(
-                oneDayVal != null
-                    ? _fmtNumOrZero(oneDayVal, isAmount: kpi.isAmount)
-                    : 'NV',
-                color: const Color(0xFF1565C0),
-              ),
-              // Rate/KPI — placeholder
-              _tdCell('', bgColor: const Color(0xFFE91E63).withAlpha(38)),
-              // %age — placeholder
-              _tdCell(''),
-              // NA Total — placeholder
-              _tdCell(''),
-            ],
+            );
+          }
+
+          rowChildren.add(_ratingCell(rating));
+
+          return TableRow(
+            decoration: BoxDecoration(color: rowBg),
+            children: rowChildren,
           );
         }),
       ],
+    );
+  }
+
+  /// Build a rating cell with colored background and label
+  TableCell _ratingCell(KpiRating rating) {
+    return TableCell(
+      child: Container(
+        color: rating.color,
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+        child: Text(
+          rating.label,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontFamily: 'serif',
+            fontSize: 12.0,
+            fontWeight: FontWeight.w900,
+            color: rating.textColor,
+          ),
+        ),
+      ),
     );
   }
 
@@ -1152,13 +1438,13 @@ class _EmployeeActivityReportScreenState
   TableCell _thCell(String text) {
     return TableCell(
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
         child: Text(
           text,
           textAlign: TextAlign.center,
           style: const TextStyle(
             fontFamily: 'serif',
-            fontSize: 12.0,
+            fontSize: 13.0,
             fontWeight: FontWeight.w900,
             color: Colors.white,
           ),
@@ -1177,13 +1463,14 @@ class _EmployeeActivityReportScreenState
     return TableCell(
       child: Container(
         color: bgColor,
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
         child: Text(
           text,
           textAlign: TextAlign.center,
+          // No overflow ellipsis — show full number
           style: TextStyle(
             fontFamily: 'serif',
-            fontSize: 12.0,
+            fontSize: 13.0,
             fontWeight: FontWeight.w900,
             color: isNegative ? Colors.red : (color ?? Colors.black),
           ),
@@ -1195,36 +1482,81 @@ class _EmployeeActivityReportScreenState
   TableCell _infoCell(String text, {bool bold = false, bool center = false}) {
     return TableCell(
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
         child: Text(
           text,
           textAlign: center ? TextAlign.center : TextAlign.left,
           style: const TextStyle(
             fontFamily: 'serif',
-            fontSize: 12.0,
+            fontSize: 13.0,
             fontWeight: FontWeight.w900,
             color: Colors.black,
           ),
-          overflow: TextOverflow.ellipsis,
         ),
       ),
     );
   }
 
   // ── KPI definitions ───────────────────────────────────────────────────────
+  /// KPI definitions — A-Birr Pro Recruitment and A-Birr Pro Activation are
+  /// standardized to "A-Birr Recruitment" and "A-Birr Activation" per spec §5-6.
   List<_KpiDef> _buildKpiDefs() {
     return [
-      _KpiDef('incremental_deposit', 'Deposit', isAmount: true),
-      _KpiDef('cash_collection', 'Cash Collection', isAmount: true),
-      _KpiDef('customer_base', 'Customer Base'),
-      _KpiDef('a_birr_pro_activation', 'A-Birr Activated'),
-      _KpiDef('atm_card_activation', 'ATM Activated'),
-      _KpiDef('biller_recruitment', 'Biller Recruitment'),
-      _KpiDef('biller_activation', 'Biller Activation'),
-      _KpiDef('agent_activation', 'Agent Activated'),
-      _KpiDef('pos_activation', 'POS'),
-      _KpiDef('e_school', 'School'),
-      _KpiDef('daily_incremental', 'Transaction'),
+      _KpiDef(
+        'incremental_deposit',
+        'Deposit',
+        thresholdKey: 'incremental_deposit',
+      ),
+      _KpiDef(
+        'cash_collection',
+        'Cash Collection',
+        thresholdKey: 'cash_collection',
+      ),
+      _KpiDef('customer_base', 'Customer Base', thresholdKey: 'customer_base'),
+      // A-Birr Recruitment = a_birr_pro_activation field (standardized display name)
+      _KpiDef(
+        'a_birr_recruitment_combined',
+        'A-Birr Recruitment',
+        thresholdKey: 'a_birr_pro_activation',
+      ),
+      // A-Birr Activation = a_birr_activation field (standardized display name)
+      _KpiDef(
+        'a_birr_activation_combined',
+        'A-Birr Activation',
+        thresholdKey: 'a_birr_activation',
+      ),
+      _KpiDef(
+        'atm_card_activation',
+        'Card Recruitment',
+        thresholdKey: 'atm_card_activation',
+      ),
+      _KpiDef(
+        'card_activation',
+        'Card Activation',
+        thresholdKey: 'card_activation',
+      ),
+      _KpiDef(
+        'biller_recruitment',
+        'Biller Recruitment',
+        thresholdKey: 'biller_recruitment',
+      ),
+      _KpiDef(
+        'biller_activation',
+        'Biller Activation',
+        thresholdKey: 'biller_activation',
+      ),
+      _KpiDef(
+        'agent_activation',
+        'Agent Activated',
+        thresholdKey: 'agent_activation',
+      ),
+      _KpiDef('pos_activation', 'POS', thresholdKey: 'pos_activation'),
+      _KpiDef('e_school', 'School', thresholdKey: 'e_school'),
+      _KpiDef(
+        'daily_incremental',
+        'Transaction',
+        thresholdKey: 'daily_incremental',
+      ),
     ];
   }
 }
@@ -1232,6 +1564,6 @@ class _EmployeeActivityReportScreenState
 class _KpiDef {
   final String key;
   final String label;
-  final bool isAmount;
-  _KpiDef(this.key, this.label, {this.isAmount = false});
+  final String? thresholdKey;
+  _KpiDef(this.key, this.label, {this.thresholdKey});
 }

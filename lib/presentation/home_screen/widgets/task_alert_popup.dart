@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../services/supabase_service.dart';
+import '../../../services/alert_service.dart';
 import '../../../routes/app_routes.dart';
 import 'package:go_router/go_router.dart';
 
@@ -34,6 +35,16 @@ class TaskAlertPopup {
 
       if (pending.isEmpty) return;
       if (!context.mounted) return;
+
+      final firstTask = pending.first['task'] as Map<String, dynamic>? ?? {};
+      final alertTitle = firstTask['title']?.toString() ?? 'Task Assignment';
+      AlertService.instance.alert(
+        title: 'Task reminder',
+        eventType: AlertEventType.approval,
+        message: pending.length == 1
+            ? 'You have a pending task: $alertTitle'
+            : 'You have ${pending.length} pending tasks. First: $alertTitle',
+      );
 
       await showDialog(
         context: context,

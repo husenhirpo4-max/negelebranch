@@ -1,46 +1,55 @@
-// THEME LOCK: light — source: domain signal (banking, professional, outdoor use)
-// Scaffold.backgroundColor = AppTheme.backgroundLight — ALL screens
-// Awash Bank Brand Theme: Dark Blue primary, Orange accent
+// THEME LOCK: light — Deep Blue + Orange brand theme
+// Primary Deep Blue: #26399A
+// Accent Orange: #EA933E
+// Background: #FFFFFF / clean white
 
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 class AppTheme {
-  // Awash Bank Primary palette — Dark Blue
-  static const Color primary = Color(0xFF0A1628);
-  static const Color primaryLight = Color(0xFF0D2144);
-  static const Color primaryContainer = Color(0xFFD6E4FF);
-  static const Color secondary = Color(0xFF1A3A6B);
-  static const Color secondaryContainer = Color(0xFFCCE8F4);
+  // ── Primary: Deep Blue ───────────────────────────────────────────────────
+  static const Color primary = Color(0xFF26399A); // Deep Blue / Navy
+  static const Color primaryLight = Color(0xFF3A4FB8); // Lighter blue
+  static const Color primaryDark = Color(0xFF1C2B7A); // Darker deep blue
+  static const Color primaryContainer = Color(
+    0xFFE8ECFA,
+  ); // Very light blue tint
 
-  // Awash Bank Accent — Orange
-  static const Color accent = Color(0xFFFF8C00);
-  static const Color accentLight = Color(0xFFFFAA33);
-  static const Color accentContainer = Color(0xFFFFF3CD);
+  // ── Accent: Orange / Amber ────────────────────────────────────────────────
+  static const Color accent = Color(0xFFEA933E); // Orange / Amber
+  static const Color accentLight = Color(0xFFF0A85A); // Light orange
+  static const Color accentDark = Color(0xFFD07A28); // Deeper orange
+  static const Color accentContainer = Color(
+    0xFFFFF3E0,
+  ); // Very light orange tint
+
+  // ── Legacy aliases (kept for backward compat) ───────────────────────────
+  static const Color secondary = accentDark;
+  static const Color secondaryContainer = accentContainer;
 
   // Semantic colors
   static const Color success = Color(0xFF2E7D32);
   static const Color successContainer = Color(0xFFD4EDDA);
-  static const Color warning = Color(0xFFE65100);
-  static const Color warningContainer = Color(0xFFFFE8D6);
+  static const Color warning = Color(0xFFEA933E);
+  static const Color warningContainer = Color(0xFFFFF3E0);
   static const Color error = Color(0xFFC62828);
   static const Color errorContainer = Color(0xFFFFDAD6);
-  static const Color pending = Color(0xFFE65100);
+  static const Color pending = Color(0xFFEA933E);
   static const Color pendingContainer = Color(0xFFFFF3E0);
 
   // Light surfaces
-  static const Color backgroundLight = Color(0xFFF5F7FA);
+  static const Color backgroundLight = Color(0xFFFFFFFF);
   static const Color surfaceLight = Color(0xFFFFFFFF);
-  static const Color surfaceVariantLight = Color(0xFFF0F4FF);
-  static const Color cardShadowColor = Color(0x1A0A1628);
+  static const Color surfaceVariantLight = Color(0xFFF0F4FA);
+  static const Color cardShadowColor = Color(0x1A26399A);
 
-  // Dark surfaces
-  static const Color backgroundDark = Color(0xFF0A1628);
-  static const Color surfaceDark = Color(0xFF0D2144);
+  // Dark surfaces (deep blue-based)
+  static const Color backgroundDark = Color(0xFF1C2B7A);
+  static const Color surfaceDark = Color(0xFF26399A);
 
   // Text
-  static const Color textPrimary = Color(0xFF1A1A2E);
-  static const Color textSecondary = Color(0xFF6B7280);
+  static const Color textPrimary = Color(0xFF1C2B7A);
+  static const Color textSecondary = Color(0xFF4A5568);
   static const Color textMuted = Color(0xFF9CA3AF);
 
   /// Times New Roman Bold — use Noto Serif as the Google Fonts equivalent
@@ -66,17 +75,17 @@ class AppTheme {
       primary: primary,
       onPrimary: Colors.white,
       primaryContainer: primaryContainer,
-      onPrimaryContainer: Color(0xFF001945),
-      secondary: secondary,
+      onPrimaryContainer: Color(0xFF1C2B7A),
+      secondary: accent,
       onSecondary: Colors.white,
-      secondaryContainer: secondaryContainer,
-      onSecondaryContainer: Color(0xFF001E2F),
-      tertiary: accent,
+      secondaryContainer: accentContainer,
+      onSecondaryContainer: Color(0xFF3E1500),
+      tertiary: accentLight,
       onTertiary: Colors.white,
       tertiaryContainer: accentContainer,
       surface: surfaceLight,
       onSurface: textPrimary,
-      surfaceContainerHighest: Color(0xFFEEF2FF),
+      surfaceContainerHighest: Color(0xFFF0F4FA),
       error: error,
       onError: Colors.white,
       errorContainer: errorContainer,
@@ -179,18 +188,18 @@ class AppTheme {
     ),
     inputDecorationTheme: InputDecorationThemeData(
       filled: true,
-      fillColor: const Color(0xFFF0F4FF),
+      fillColor: const Color(0xFFF0F4FA),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
         borderSide: BorderSide.none,
       ),
       enabledBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: Color(0xFFE5E7EB), width: 1),
+        borderSide: const BorderSide(color: Color(0xFFBDCCE0), width: 1),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: accent, width: 2),
+        borderSide: const BorderSide(color: primary, width: 2),
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
@@ -214,7 +223,7 @@ class AppTheme {
     ),
     elevatedButtonTheme: ElevatedButtonThemeData(
       style: ElevatedButton.styleFrom(
-        backgroundColor: accent,
+        backgroundColor: primary,
         foregroundColor: Colors.white,
         elevation: 0,
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
@@ -228,8 +237,8 @@ class AppTheme {
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        foregroundColor: accent,
-        side: const BorderSide(color: accent, width: 1.5),
+        foregroundColor: primary,
+        side: const BorderSide(color: primary, width: 1.5),
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         textStyle: GoogleFonts.notoSerif(
@@ -243,45 +252,92 @@ class AppTheme {
       selectedColor: primaryContainer,
       labelStyle: GoogleFonts.notoSerif(
         fontSize: 12,
-        fontWeight: FontWeight.w700,
+        fontWeight: FontWeight.w600,
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(100)),
-    ),
-    bottomNavigationBarTheme: const BottomNavigationBarThemeData(
-      backgroundColor: primary,
-      selectedItemColor: accent,
-      unselectedItemColor: Color(0xFF8899BB),
-      type: BottomNavigationBarType.fixed,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
     ),
     dividerTheme: const DividerThemeData(
       color: Color(0xFFE5E7EB),
       thickness: 1,
-      space: 0,
+      space: 1,
     ),
-    navigationBarTheme: NavigationBarThemeData(
+    listTileTheme: ListTileThemeData(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+    ),
+    floatingActionButtonTheme: const FloatingActionButtonThemeData(
+      backgroundColor: accent,
+      foregroundColor: Colors.white,
+      elevation: 4,
+    ),
+    switchTheme: SwitchThemeData(
+      thumbColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) return accent;
+        return Colors.grey.shade400;
+      }),
+      trackColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) return accentContainer;
+        return Colors.grey.shade200;
+      }),
+    ),
+    checkboxTheme: CheckboxThemeData(
+      fillColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) return primary;
+        return Colors.transparent;
+      }),
+      checkColor: WidgetStateProperty.all(Colors.white),
+      side: const BorderSide(color: primary, width: 1.5),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+    ),
+    radioTheme: RadioThemeData(
+      fillColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) return primary;
+        return Colors.grey.shade400;
+      }),
+    ),
+    progressIndicatorTheme: const ProgressIndicatorThemeData(
+      color: accent,
+      linearTrackColor: Color(0xFFE5E7EB),
+    ),
+    snackBarTheme: SnackBarThemeData(
       backgroundColor: primary,
-      indicatorColor: Color(0xFF1A3A6B),
-      labelTextStyle: WidgetStateProperty.resolveWith((states) {
-        if (states.contains(WidgetState.selected)) {
-          return GoogleFonts.notoSerif(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            color: accent,
-          );
-        }
-        return GoogleFonts.notoSerif(
-          fontSize: 11,
-          fontWeight: FontWeight.w400,
-          color: const Color(0xFF8899BB),
-        );
-      }),
-      iconTheme: WidgetStateProperty.resolveWith((states) {
-        if (states.contains(WidgetState.selected)) {
-          return const IconThemeData(color: accent, size: 24);
-        }
-        return const IconThemeData(color: Color(0xFF8899BB), size: 24);
-      }),
+      contentTextStyle: GoogleFonts.notoSerif(
+        color: Colors.white,
+        fontSize: 14,
+        fontWeight: FontWeight.w500,
+      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      behavior: SnackBarBehavior.floating,
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: surfaceLight,
+      elevation: 8,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      titleTextStyle: GoogleFonts.notoSerif(
+        fontSize: 18,
+        fontWeight: FontWeight.w700,
+        color: textPrimary,
+      ),
+    ),
+    bottomSheetTheme: const BottomSheetThemeData(
+      backgroundColor: surfaceLight,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+    ),
+    tabBarTheme: TabBarThemeData(
+      labelColor: accent,
+      unselectedLabelColor: textSecondary,
+      indicatorColor: accent,
+      labelStyle: GoogleFonts.notoSerif(
+        fontSize: 13,
+        fontWeight: FontWeight.w700,
+      ),
+      unselectedLabelStyle: GoogleFonts.notoSerif(
+        fontSize: 13,
+        fontWeight: FontWeight.w500,
+      ),
     ),
   );
 }

@@ -167,10 +167,7 @@ class _TaskDashboardScreenState extends State<TaskDashboardScreen> {
     return Scaffold(
       backgroundColor: AppTheme.backgroundLight,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0A1628),
-        elevation: 0,
-        scrolledUnderElevation: 2,
-        shadowColor: AppTheme.cardShadowColor,
+        backgroundColor: AppTheme.primary,
         iconTheme: const IconThemeData(color: Color(0xFFFF8C00)),
         title: Text(
           'Task Dashboard',

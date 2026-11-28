@@ -9,20 +9,29 @@ class DepositFinanceSectionWidget extends StatefulWidget {
   final TextEditingController customerBaseCtrl;
   final TextEditingController dailyIncrementalCtrl;
 
-  /// Deposit field for non-Girdeg/non-Redgir employees (shown below Deposit & Finance, above Cash Collection)
+  /// Deposit field for non-exception employees
   final TextEditingController? depositCtrl;
 
   /// When true, shows Girdeg-only fields and allows negative values
   final bool showGirdegOnlyFields;
 
-  /// When true, shows Redgir-only fields (Incremental Deposit + IFB Deposit) for Dilla branch
+  /// When true, shows Redgir-only fields (Incremental Deposit + IFB Deposit) for Dilla/Amaro/Bulchana branch
   final bool showRedgirOnlyFields;
+
+  /// When true, allows negative values in all numeric fields (exception users)
+  final bool allowNegative;
 
   /// Called whenever customer base account numbers change
   final ValueChanged<List<String>>? onCustomerBaseDetailsChanged;
 
   /// Called whenever cash collection account numbers change
   final ValueChanged<List<String>>? onCashCollectionAccountNumbersChanged;
+
+  /// Maximum digits for numerical fields. Null = no limit (exception users). 7 = normal employees.
+  final int? maxDigits;
+
+  /// Built-in field keys hidden by hussienh (inactive / not on employee forms)
+  final Set<String> hiddenFields;
 
   const DepositFinanceSectionWidget({
     super.key,
@@ -34,8 +43,11 @@ class DepositFinanceSectionWidget extends StatefulWidget {
     this.depositCtrl,
     this.showGirdegOnlyFields = false,
     this.showRedgirOnlyFields = false,
+    this.allowNegative = false,
     this.onCustomerBaseDetailsChanged,
     this.onCashCollectionAccountNumbersChanged,
+    this.maxDigits,
+    this.hiddenFields = const {},
   });
 
   @override
@@ -61,7 +73,7 @@ class _DepositFinanceSectionWidgetState
 
   bool get _showCashCollectionDetails {
     final v = double.tryParse(widget.cashCollectionCtrl.text.trim()) ?? 0;
-    return v > 0;
+    return v != 0;
   }
 
   @override
@@ -116,14 +128,14 @@ class _DepositFinanceSectionWidgetState
 
   void _onCashCollectionChanged() {
     final v = double.tryParse(widget.cashCollectionCtrl.text.trim()) ?? 0;
-    if (v > 0 && _cashCollectionAccounts.isEmpty) {
+    if (v != 0 && _cashCollectionAccounts.isEmpty) {
       final ctrl = TextEditingController();
       ctrl.addListener(_notifyCashCollectionAccountsChanged);
       setState(() {
         _cashCollectionAccounts.add(ctrl);
         _cashCollectionAccountErrors.add(null);
       });
-    } else if (v <= 0 && _cashCollectionAccounts.isNotEmpty) {
+    } else if (v == 0 && _cashCollectionAccounts.isNotEmpty) {
       setState(() {
         for (final c in _cashCollectionAccounts) {
           c.dispose();
@@ -268,6 +280,9 @@ class _DepositFinanceSectionWidgetState
   /// True when Redgir-only fields should be shown (Dilla branch)
   bool get _isRedgir => widget.showRedgirOnlyFields;
 
+  /// True when negative values are allowed (all exception users)
+  bool get _allowNegative => widget.allowNegative || _isGirdeg;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -280,7 +295,7 @@ class _DepositFinanceSectionWidgetState
       bgColor: AppTheme.primaryContainer,
       children: [
         // Girdeg-only: Incremental Deposit
-        if (_isGirdeg) ...[
+        if (_isGirdeg && !widget.hiddenFields.contains('deposit')) ...[
           _buildDepositField(context),
           const SizedBox(height: 12),
           // Girdeg-only: Incremental IFB Deposit
@@ -295,7 +310,7 @@ class _DepositFinanceSectionWidgetState
         ],
         // Redgir-only (Dilla branch): Incremental Deposit + Incremental IFB Deposit
         // Both accept positive AND negative values
-        if (_isRedgir) ...[
+        if (_isRedgir && !widget.hiddenFields.contains('deposit')) ...[
           _buildSignedEtbField(
             context,
             controller: widget.incrementalDepositCtrl,
@@ -314,49 +329,65 @@ class _DepositFinanceSectionWidgetState
           const SizedBox(height: 12),
         ],
         // Non-Girdeg/Non-Redgir: Deposit field (below Deposit & Finance header, above Cash Collection)
-        if (!_isGirdeg && !_isRedgir && widget.depositCtrl != null) ...[
-          _buildEtbField(
-            context,
-            controller: widget.depositCtrl!,
-            label: 'Deposit',
-            hint: '0.00',
-            helperText: 'Daily deposit amount in ETB',
-          ),
+        if (!_isGirdeg &&
+            !_isRedgir &&
+            widget.depositCtrl != null &&
+            !widget.hiddenFields.contains('deposit')) ...[
+          _allowNegative
+              ? _buildSignedEtbField(
+                  context,
+                  controller: widget.depositCtrl!,
+                  label: 'Deposit',
+                  hint: '0.00',
+                  helperText: 'Daily deposit amount in ETB',
+                )
+              : _buildEtbField(
+                  context,
+                  controller: widget.depositCtrl!,
+                  label: 'Deposit',
+                  hint: '0.00',
+                  helperText: 'Daily deposit amount in ETB',
+                ),
           const SizedBox(height: 12),
         ],
-        _isGirdeg
-            ? _buildSignedEtbField(
-                context,
-                controller: widget.cashCollectionCtrl,
-                label: 'Cash Collection',
-                hint: '0.00',
-              )
-            : _buildEtbField(
-                context,
-                controller: widget.cashCollectionCtrl,
-                label: 'Cash Collection',
-                hint: '0.00',
-              ),
+        if (!widget.hiddenFields.contains('cash_collection'))
+          _allowNegative
+              ? _buildSignedEtbField(
+                  context,
+                  controller: widget.cashCollectionCtrl,
+                  label: 'Cash Collection',
+                  hint: '0.00',
+                )
+              : _buildEtbField(
+                  context,
+                  controller: widget.cashCollectionCtrl,
+                  label: 'Cash Collection',
+                  hint: '0.00',
+                ),
         // Cash Collection Account Numbers section — shown when Cash Collection > 0
-        if (_showCashCollectionDetails) ...[
+        if (_showCashCollectionDetails &&
+            !widget.hiddenFields.contains('cash_collection')) ...[
           const SizedBox(height: 8),
           _buildCashCollectionAccountSection(theme),
         ],
         const SizedBox(height: 12),
-        _isGirdeg
-            ? _buildSignedNumberField(
-                context,
-                controller: widget.customerBaseCtrl,
-                label: 'Customer Base',
-                hint: 'Number of customers',
-              )
-            : _buildNumberField(
-                context,
-                controller: widget.customerBaseCtrl,
-                label: 'Customer Base',
-                hint: 'Number of customers',
-              ),
-        if (_showCustomerBaseDetails) ...[
+        if (!widget.hiddenFields.contains('customer_base'))
+          _allowNegative
+              ? _buildSignedNumberField(
+                  context,
+                  controller: widget.customerBaseCtrl,
+                  label: 'Customer Base',
+                  hint: 'Number of customers',
+                )
+              : _buildNumberField(
+                  context,
+                  controller: widget.customerBaseCtrl,
+                  label: 'Customer Base',
+                  hint: 'Number of customers',
+                  maxDigits: widget.maxDigits,
+                ),
+        if (_showCustomerBaseDetails &&
+            !widget.hiddenFields.contains('customer_base')) ...[
           const SizedBox(height: 8),
           _buildDetailSection(
             theme,
@@ -388,25 +419,25 @@ class _DepositFinanceSectionWidgetState
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: const Color(0xFF1565C0).withAlpha(15),
+        color: AppTheme.primary.withAlpha(15),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: const Color(0xFF1565C0).withAlpha(60)),
+        border: Border.all(color: AppTheme.primary.withAlpha(60)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Icon(
+              Icon(
                 Icons.credit_card_rounded,
-                color: Color(0xFF1565C0),
+                color: AppTheme.primary,
                 size: 14,
               ),
               const SizedBox(width: 4),
               Text(
                 'Cash Collection Account Numbers',
                 style: theme.textTheme.labelSmall?.copyWith(
-                  color: const Color(0xFF1565C0),
+                  color: AppTheme.primary,
                   fontWeight: FontWeight.w700,
                 ),
               ),
@@ -419,25 +450,23 @@ class _DepositFinanceSectionWidgetState
                     vertical: 3,
                   ),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF1565C0).withAlpha(20),
+                    color: AppTheme.primary.withAlpha(20),
                     borderRadius: BorderRadius.circular(6),
-                    border: Border.all(
-                      color: const Color(0xFF1565C0).withAlpha(80),
-                    ),
+                    border: Border.all(color: AppTheme.primary.withAlpha(80)),
                   ),
-                  child: const Row(
+                  child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
                         Icons.add_circle_outline_rounded,
-                        color: Color(0xFF1565C0),
+                        color: AppTheme.primary,
                         size: 13,
                       ),
-                      SizedBox(width: 3),
+                      const SizedBox(width: 3),
                       Text(
                         'Add (+)',
                         style: TextStyle(
-                          color: Color(0xFF1565C0),
+                          color: AppTheme.primary,
                           fontSize: 11,
                           fontWeight: FontWeight.w600,
                         ),
@@ -469,9 +498,7 @@ class _DepositFinanceSectionWidgetState
               decoration: BoxDecoration(
                 color: AppTheme.surfaceLight,
                 borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: const Color(0xFF1565C0).withAlpha(25),
-                ),
+                border: Border.all(color: AppTheme.primary.withAlpha(25)),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -484,13 +511,13 @@ class _DepositFinanceSectionWidgetState
                           vertical: 1,
                         ),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF1565C0).withAlpha(20),
+                          color: AppTheme.primary.withAlpha(20),
                           borderRadius: BorderRadius.circular(4),
                         ),
                         child: Text(
                           'Account ${idx + 1}',
-                          style: const TextStyle(
-                            color: Color(0xFF1565C0),
+                          style: TextStyle(
+                            color: AppTheme.primary,
                             fontSize: 10,
                             fontWeight: FontWeight.w700,
                           ),
@@ -559,7 +586,7 @@ class _DepositFinanceSectionWidgetState
                         borderSide: BorderSide(
                           color: errorText != null
                               ? Colors.red
-                              : const Color(0xFF1565C0).withAlpha(60),
+                              : AppTheme.primary.withAlpha(60),
                         ),
                       ),
                       enabledBorder: OutlineInputBorder(
@@ -567,7 +594,7 @@ class _DepositFinanceSectionWidgetState
                         borderSide: BorderSide(
                           color: errorText != null
                               ? Colors.red
-                              : const Color(0xFF1565C0).withAlpha(60),
+                              : AppTheme.primary.withAlpha(60),
                         ),
                       ),
                       focusedBorder: OutlineInputBorder(
@@ -575,7 +602,7 @@ class _DepositFinanceSectionWidgetState
                         borderSide: BorderSide(
                           color: errorText != null
                               ? Colors.red
-                              : const Color(0xFF1565C0),
+                              : AppTheme.primary,
                           width: 1.5,
                         ),
                       ),
@@ -624,12 +651,19 @@ class _DepositFinanceSectionWidgetState
       validator: (v) {
         if (v == null || v.isEmpty) return null;
         if (double.tryParse(v) == null) return 'Enter a valid amount';
+        // No leading zero validation
+        final numPart = v.startsWith('-') ? v.substring(1) : v;
+        if (numPart.length > 1 &&
+            numPart.startsWith('0') &&
+            !numPart.startsWith('0.')) {
+          return 'No leading zeros allowed';
+        }
         return null;
       },
     );
   }
 
-  /// Signed ETB field — allows negative values (Girdeg only)
+  /// Signed ETB field — allows negative values (exception users only)
   Widget _buildSignedEtbField(
     BuildContext context, {
     required TextEditingController controller,
@@ -666,12 +700,19 @@ class _DepositFinanceSectionWidgetState
       validator: (v) {
         if (v == null || v.isEmpty) return null;
         if (double.tryParse(v) == null) return 'Enter a valid amount';
+        // No leading zero validation (applies to everyone including exception users)
+        final numPart = v.startsWith('-') ? v.substring(1) : v;
+        if (numPart.length > 1 &&
+            numPart.startsWith('0') &&
+            !numPart.startsWith('0.')) {
+          return 'No leading zeros allowed';
+        }
         return null;
       },
     );
   }
 
-  /// Signed number field — allows negative integers (Girdeg only)
+  /// Signed number field — allows negative integers (exception users only)
   Widget _buildSignedNumberField(
     BuildContext context, {
     required TextEditingController controller,
@@ -691,7 +732,15 @@ class _DepositFinanceSectionWidgetState
           size: 18,
         ),
       ),
-      validator: (v) => null,
+      validator: (v) {
+        if (v == null || v.isEmpty) return null;
+        // No leading zero validation
+        final numPart = v.startsWith('-') ? v.substring(1) : v;
+        if (numPart.length > 1 && numPart.startsWith('0')) {
+          return 'No leading zeros allowed';
+        }
+        return null;
+      },
     );
   }
 
@@ -728,6 +777,10 @@ class _DepositFinanceSectionWidgetState
       validator: (v) {
         if (v == null || v.isEmpty) return null;
         if (double.tryParse(v) == null) return 'Enter a valid amount';
+        // No leading zero validation
+        if (v.length > 1 && v.startsWith('0') && !v.startsWith('0.')) {
+          return 'No leading zeros allowed';
+        }
         return null;
       },
     );
@@ -738,6 +791,7 @@ class _DepositFinanceSectionWidgetState
     required TextEditingController controller,
     required String label,
     required String hint,
+    int? maxDigits,
   }) {
     return TextFormField(
       controller: controller,
@@ -752,7 +806,18 @@ class _DepositFinanceSectionWidgetState
           size: 18,
         ),
       ),
-      validator: (v) => null,
+      validator: (v) {
+        if (v == null || v.isEmpty) return null;
+        // No leading zero validation
+        if (v.length > 1 && v.startsWith('0')) {
+          return 'No leading zeros allowed';
+        }
+        // 7-character limit for normal employees
+        if (maxDigits != null && v.length > maxDigits) {
+          return 'Maximum $maxDigits digits allowed';
+        }
+        return null;
+      },
     );
   }
 

@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
-import '../../widgets/watermark_background.dart';
 
 class MyTasksScreen extends StatefulWidget {
   const MyTasksScreen({super.key});
@@ -114,75 +113,71 @@ class _MyTasksScreenState extends State<MyTasksScreen>
     final theme = Theme.of(context);
     return Scaffold(
       backgroundColor: AppTheme.backgroundLight,
-      body: WatermarkBackground(
-        child: SafeArea(
-          child: Column(
-            children: [
-              Container(
-                color: AppTheme.surfaceLight,
-                padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(right: 10),
-                          child: Image.asset(
-                            'assets/images/awash_logo-1784852610292.png',
-                            height: 36,
-                            semanticLabel: 'Awash Bank official logo',
-                          ),
+      body: SafeArea(
+        child: Column(
+          children: [
+            Container(
+              color: AppTheme.surfaceLight,
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(right: 10),
+                        child: Image.asset(
+                          'assets/images/awash_logo-1784852610292.png',
+                          height: 36,
+                          semanticLabel: 'Awash Bank official logo',
                         ),
-                        Expanded(
-                          child: Text(
-                            'My Assigned Tasks',
-                            style: theme.textTheme.headlineSmall?.copyWith(
-                              fontWeight: FontWeight.w700,
-                              color: AppTheme.textPrimary,
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          onPressed: _loadData,
-                          icon: const Icon(
-                            Icons.refresh_rounded,
+                      ),
+                      Expanded(
+                        child: Text(
+                          'My Assigned Tasks',
+                          style: theme.textTheme.headlineSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
                             color: AppTheme.textPrimary,
                           ),
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    TabBar(
-                      controller: _tabController,
-                      labelColor: AppTheme.primary,
-                      unselectedLabelColor: AppTheme.textSecondary,
-                      indicatorColor: AppTheme.primary,
-                      tabs: [
-                        Tab(text: 'Active (${_activeTasks.length})'),
-                        Tab(text: 'Done (${_doneTasks.length})'),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: _isLoading
-                    ? const Center(
-                        child: CircularProgressIndicator(
-                          color: AppTheme.primary,
-                        ),
-                      )
-                    : TabBarView(
-                        controller: _tabController,
-                        children: [
-                          _buildList(theme, _activeTasks),
-                          _buildList(theme, _doneTasks),
-                        ],
                       ),
+                      IconButton(
+                        onPressed: _loadData,
+                        icon: const Icon(
+                          Icons.refresh_rounded,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TabBar(
+                    controller: _tabController,
+                    labelColor: AppTheme.primary,
+                    unselectedLabelColor: AppTheme.textSecondary,
+                    indicatorColor: AppTheme.primary,
+                    tabs: [
+                      Tab(text: 'Active (${_activeTasks.length})'),
+                      Tab(text: 'Done (${_doneTasks.length})'),
+                    ],
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+            Expanded(
+              child: _isLoading
+                  ? const Center(
+                      child: CircularProgressIndicator(color: AppTheme.primary),
+                    )
+                  : TabBarView(
+                      controller: _tabController,
+                      children: [
+                        _buildList(theme, _activeTasks),
+                        _buildList(theme, _doneTasks),
+                      ],
+                    ),
+            ),
+          ],
         ),
       ),
     );
@@ -469,37 +464,12 @@ class _TaskDetailSheetState extends State<_TaskDetailSheet> {
           );
         } else {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: const Text(
-                'Unable to complete this action. Please try again or contact the administrator.',
-              ),
-              backgroundColor: Colors.red,
-              behavior: SnackBarBehavior.floating,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
+            const SnackBar(content: Text('Failed to submit response')),
           );
         }
       }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text(
-              'Unable to complete this action. Please try again or contact the administrator.',
-            ),
-            backgroundColor: Colors.red,
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isSaving = false);
-    }
+    } catch (_) {}
+    if (mounted) setState(() => _isSaving = false);
   }
 
   Color _statusColor(String status) {

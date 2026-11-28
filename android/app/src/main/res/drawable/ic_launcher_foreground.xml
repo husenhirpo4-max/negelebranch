@@ -1,13 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Foreground vector for adaptive launcher icon -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- White circle background -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M0,0h108v108h-108z" />
+        android:pathData="M54,54m-40,0a40,40 0,1 1,80 0a40,40 0,1 1,-80 0"/>
+    <!-- Letter D for Daily Activity -->
     <path
-        android:fillColor="#3DDC84"
-        android:pathData="M54,19L54,19A35,35 0,0 1,89 54L89,54A35,35 0,0 1,54 89L54,89A35,35 0,0 1,19 54L19,54A35,35 0,0 1,54 19z" />
+        android:fillColor="#1565C0"
+        android:pathData="M36,30 L36,78 L54,78 C66,78 74,70 74,54 C74,38 66,30 54,30 Z M46,40 L54,40 C60,40 64,46 64,54 C64,62 60,68 54,68 L46,68 Z"/>
 </vector>

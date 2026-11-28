@@ -6,12 +6,14 @@ class EkubCollectionSectionWidget extends StatefulWidget {
   final String? selectedEkubName;
   final TextEditingController ekubAmountCtrl;
   final ValueChanged<String?> onEkubNameChanged;
+  final bool requireAmount;
 
   const EkubCollectionSectionWidget({
     super.key,
     required this.selectedEkubName,
     required this.ekubAmountCtrl,
     required this.onEkubNameChanged,
+    this.requireAmount = false,
   });
 
   static const List<String> ekubNames = [
@@ -109,7 +111,9 @@ class _EkubCollectionSectionWidgetState
                       ),
                     ),
                     Text(
-                      'Optional — select Ekub and enter amount',
+                      widget.requireAmount
+                          ? 'Required — select Ekub and enter amount'
+                          : 'Optional — select Ekub and enter amount',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: AppTheme.textSecondary,
                       ),
@@ -170,6 +174,9 @@ class _EkubCollectionSectionWidgetState
                     fillColor: hasEkub ? null : Colors.grey.shade100,
                   ),
                   validator: (v) {
+                    if (widget.requireAmount && (v == null || v.isEmpty)) {
+                      return 'Ekub Amount is required';
+                    }
                     if (!hasEkub) return null;
                     if (v == null || v.isEmpty) {
                       return 'Ekub Amount is required when Ekub is selected';

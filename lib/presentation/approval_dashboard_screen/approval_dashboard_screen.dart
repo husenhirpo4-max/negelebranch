@@ -3,7 +3,6 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
-import '../../widgets/watermark_background.dart';
 import '../../widgets/empty_state_widget.dart';
 import '../../widgets/status_badge_widget.dart';
 import './widgets/approval_card_widget.dart';
@@ -38,6 +37,14 @@ class _ApprovalDashboardScreenState extends State<ApprovalDashboardScreen>
 
   bool get _isManager =>
       SupabaseService.instance.currentUser?.isManager ?? false;
+
+  bool get _isDirector =>
+      SupabaseService.instance.currentUser?.isDirector ?? false;
+
+  bool get _isAreaManager =>
+      SupabaseService.instance.currentUser?.isAreaManager ?? false;
+
+  bool get _isManagerOrDirector => _isManager || _isDirector || _isAreaManager;
 
   @override
   void initState() {
@@ -217,12 +224,14 @@ class _ApprovalDashboardScreenState extends State<ApprovalDashboardScreen>
   }
 
   void _openDetailSheet(Map<String, dynamic> submission) {
+    final submissionId = submission['id']?.toString() ?? '';
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => ApprovalDetailSheetWidget(
-        submission: submission,
+        key: ValueKey('detail_$submissionId'),
+        submission: Map<String, dynamic>.from(submission),
         onApprove: (remark, custom) async {
           Navigator.pop(ctx);
           final success = await SupabaseService.instance.approveReport(
@@ -262,9 +271,22 @@ class _ApprovalDashboardScreenState extends State<ApprovalDashboardScreen>
         },
         onReject: (remark, custom) async {
           Navigator.pop(ctx);
+          // remark contains the required rejection reason
+          final rejectionReason = remark ?? custom ?? '';
+          if (rejectionReason.isEmpty) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Rejection reason is required.'),
+                  backgroundColor: AppTheme.error,
+                ),
+              );
+            }
+            return;
+          }
           final success = await SupabaseService.instance.rejectReport(
             submission['id']?.toString() ?? '',
-            remark ?? '',
+            rejectionReason,
           );
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
@@ -304,189 +326,185 @@ class _ApprovalDashboardScreenState extends State<ApprovalDashboardScreen>
     final theme = Theme.of(context);
     return Scaffold(
       backgroundColor: AppTheme.backgroundLight,
-      body: WatermarkBackground(
-        child: SafeArea(
-          child: NestedScrollView(
-            headerSliverBuilder: (context, innerBoxIsScrolled) => [
-              SliverAppBar(
-                backgroundColor: const Color(0xFF0A1628),
-                elevation: 0,
-                scrolledUnderElevation: 2,
-                shadowColor: AppTheme.cardShadowColor,
-                pinned: true,
-                title: Text(
-                  'Approval Dashboard',
-                  style: theme.textTheme.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: AppTheme.textPrimary,
-                  ),
+      body: SafeArea(
+        child: NestedScrollView(
+          headerSliverBuilder: (context, innerBoxIsScrolled) => [
+            SliverAppBar(
+              backgroundColor: AppTheme.primary,
+              elevation: 0,
+              scrolledUnderElevation: 2,
+              shadowColor: AppTheme.cardShadowColor,
+              pinned: true,
+              leading: Navigator.of(context).canPop()
+                  ? IconButton(
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      icon: const Icon(
+                        Icons.arrow_back_rounded,
+                        color: Colors.white,
+                      ),
+                      tooltip: 'Back',
+                    )
+                  : null,
+              title: Text(
+                'Approval Dashboard',
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
                 ),
-                actions: [
-                  // Bulk mode toggle — manager only, only on pending tab
-                  if (_isManager && _tabController.index == 0)
-                    TextButton.icon(
-                      onPressed: _toggleBulkMode,
-                      icon: Icon(
-                        _bulkMode
-                            ? Icons.close_rounded
-                            : Icons.checklist_rounded,
-                        size: 18,
-                      ),
-                      label: Text(_bulkMode ? 'Cancel' : 'Bulk'),
-                      style: TextButton.styleFrom(
-                        foregroundColor: _bulkMode
-                            ? AppTheme.error
-                            : AppTheme.primary,
-                      ),
+              ),
+              actions: [
+                // Bulk mode toggle — manager/director only, only on pending tab
+                if (_isManagerOrDirector && _tabController.index == 0)
+                  TextButton.icon(
+                    onPressed: _toggleBulkMode,
+                    icon: Icon(
+                      _bulkMode ? Icons.close_rounded : Icons.checklist_rounded,
+                      size: 18,
                     ),
-                  IconButton(
-                    onPressed: _loadData,
-                    icon: const Icon(
-                      Icons.refresh_rounded,
-                      color: AppTheme.textPrimary,
+                    label: Text(_bulkMode ? 'Cancel' : 'Bulk'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: _bulkMode
+                          ? AppTheme.error
+                          : Colors.white,
                     ),
-                    tooltip: 'Refresh',
                   ),
-                ],
-                bottom: PreferredSize(
-                  preferredSize: Size.fromHeight(_bulkMode ? 140 : 100),
-                  child: Column(
-                    children: [
-                      Padding(
+                IconButton(
+                  onPressed: _loadData,
+                  icon: const Icon(Icons.refresh_rounded, color: Colors.white),
+                  tooltip: 'Refresh',
+                ),
+              ],
+              bottom: PreferredSize(
+                preferredSize: Size.fromHeight(_bulkMode ? 140 : 100),
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 8,
+                      ),
+                      child: ApprovalSummaryBarWidget(
+                        total: _allApprovals.length,
+                        pending: _pendingList.length,
+                        approved: _approvedList.length,
+                        rejected: _rejectedList.length,
+                      ),
+                    ),
+                    // Bulk action bar
+                    if (_bulkMode && _tabController.index == 0)
+                      Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 16,
-                          vertical: 8,
+                          vertical: 6,
                         ),
-                        child: ApprovalSummaryBarWidget(
-                          total: _allApprovals.length,
-                          pending: _pendingList.length,
-                          approved: _approvedList.length,
-                          rejected: _rejectedList.length,
-                        ),
-                      ),
-                      // Bulk action bar
-                      if (_bulkMode && _tabController.index == 0)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 6,
-                          ),
-                          color: AppTheme.primary.withAlpha(10),
-                          child: Row(
-                            children: [
-                              // Select All checkbox
-                              Checkbox(
-                                value:
-                                    _pendingList.isNotEmpty &&
-                                    _selectedIds.length == _pendingList.length,
-                                tristate:
-                                    _selectedIds.isNotEmpty &&
-                                    _selectedIds.length < _pendingList.length,
-                                onChanged: (_) => _toggleSelectAll(),
-                                activeColor: AppTheme.primary,
-                              ),
-                              GestureDetector(
-                                onTap: _toggleSelectAll,
-                                child: Text(
-                                  'Select All (${_pendingList.length})',
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                    color: AppTheme.primary,
-                                  ),
+                        color: AppTheme.primary.withAlpha(10),
+                        child: Row(
+                          children: [
+                            // Select All checkbox
+                            Checkbox(
+                              value:
+                                  _pendingList.isNotEmpty &&
+                                  _selectedIds.length == _pendingList.length,
+                              tristate:
+                                  _selectedIds.isNotEmpty &&
+                                  _selectedIds.length < _pendingList.length,
+                              onChanged: (_) => _toggleSelectAll(),
+                              activeColor: AppTheme.primary,
+                            ),
+                            GestureDetector(
+                              onTap: _toggleSelectAll,
+                              child: Text(
+                                'Select All (${_pendingList.length})',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  color: AppTheme.primary,
                                 ),
                               ),
-                              const Spacer(),
-                              if (_selectedIds.isNotEmpty)
-                                ElevatedButton.icon(
-                                  onPressed: _bulkApprove,
-                                  icon: const Icon(
-                                    Icons.check_circle_rounded,
-                                    size: 16,
+                            ),
+                            const Spacer(),
+                            if (_selectedIds.isNotEmpty)
+                              ElevatedButton.icon(
+                                onPressed: _bulkApprove,
+                                icon: const Icon(
+                                  Icons.check_circle_rounded,
+                                  size: 16,
+                                ),
+                                label: Text('Approve ${_selectedIds.length}'),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppTheme.success,
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 6,
                                   ),
-                                  label: Text('Approve ${_selectedIds.length}'),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: AppTheme.success,
-                                    foregroundColor: Colors.white,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 6,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  textStyle: theme.textTheme.labelMedium
+                                      ?.copyWith(fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    TabBar(
+                      controller: _tabController,
+                      labelColor: AppTheme.primary,
+                      unselectedLabelColor: AppTheme.textSecondary,
+                      indicatorColor: AppTheme.primary,
+                      indicatorWeight: 3,
+                      labelStyle: theme.textTheme.labelLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                      tabs: [
+                        Tab(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text('Pending'),
+                              const SizedBox(width: 6),
+                              if (_pendingList.isNotEmpty)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 1,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.warningContainer,
+                                    borderRadius: BorderRadius.circular(100),
+                                  ),
+                                  child: Text(
+                                    '${_pendingList.length}',
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: AppTheme.warning,
+                                      fontWeight: FontWeight.w700,
                                     ),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    textStyle: theme.textTheme.labelMedium
-                                        ?.copyWith(fontWeight: FontWeight.w700),
                                   ),
                                 ),
                             ],
                           ),
                         ),
-                      TabBar(
-                        controller: _tabController,
-                        labelColor: AppTheme.primary,
-                        unselectedLabelColor: AppTheme.textSecondary,
-                        indicatorColor: AppTheme.primary,
-                        indicatorWeight: 3,
-                        labelStyle: theme.textTheme.labelLarge?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                        tabs: [
-                          Tab(
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Text('Pending'),
-                                const SizedBox(width: 6),
-                                if (_pendingList.isNotEmpty)
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 6,
-                                      vertical: 1,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: AppTheme.warningContainer,
-                                      borderRadius: BorderRadius.circular(100),
-                                    ),
-                                    child: Text(
-                                      '${_pendingList.length}',
-                                      style: theme.textTheme.labelSmall
-                                          ?.copyWith(
-                                            color: AppTheme.warning,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                          const Tab(text: 'Approved'),
-                          const Tab(text: 'Rejected'),
-                        ],
-                      ),
-                    ],
-                  ),
+                        const Tab(text: 'Approved'),
+                        const Tab(text: 'Rejected'),
+                      ],
+                    ),
+                  ],
                 ),
               ),
-            ],
-            body: _isLoading
-                ? const Center(
-                    child: CircularProgressIndicator(color: AppTheme.primary),
-                  )
-                : TabBarView(
-                    controller: _tabController,
-                    children: [
-                      _buildPendingList(),
-                      _buildSubmissionList(
-                        _approvedList,
-                        ReportStatus.approved,
-                      ),
-                      _buildSubmissionList(
-                        _rejectedList,
-                        ReportStatus.rejected,
-                      ),
-                    ],
-                  ),
-          ),
+            ),
+          ],
+          body: _isLoading
+              ? const Center(
+                  child: CircularProgressIndicator(color: AppTheme.primary),
+                )
+              : TabBarView(
+                  controller: _tabController,
+                  children: [
+                    _buildPendingList(),
+                    _buildSubmissionList(_approvedList, ReportStatus.approved),
+                    _buildSubmissionList(_rejectedList, ReportStatus.rejected),
+                  ],
+                ),
         ),
       ),
     );

@@ -50,6 +50,12 @@ class _EkubScreenState extends State<EkubScreen>
         '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
     _loadData();
     _subscribeRealtime();
+    // Auto-load today's report for managers
+    if (_isManager) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _generateReport();
+      });
+    }
   }
 
   @override
@@ -60,9 +66,13 @@ class _EkubScreenState extends State<EkubScreen>
   }
 
   void _subscribeRealtime() {
-    _realtimeChannel = SupabaseService.instance.subscribeToAllChanges(
-      _loadData,
-    );
+    _realtimeChannel = SupabaseService.instance.subscribeToAllChanges(() {
+      _loadData();
+      // Auto-refresh report if it was already generated
+      if (_reportGenerated && _reportDate != null) {
+        _generateReport();
+      }
+    });
   }
 
   Future<void> _loadData() async {
@@ -94,6 +104,53 @@ class _EkubScreenState extends State<EkubScreen>
       if (mounted) setState(() => _reportEntries = []);
     }
     if (mounted) setState(() => _reportLoading = false);
+  }
+
+  void _goToPreviousDay() {
+    if (_reportDate == null) return;
+    try {
+      final current = DateTime.parse(_reportDate!);
+      final prev = current.subtract(const Duration(days: 1));
+      setState(() {
+        _reportDate =
+            '${prev.year}-${prev.month.toString().padLeft(2, '0')}-${prev.day.toString().padLeft(2, '0')}';
+        _reportGenerated = false;
+        _reportEntries = [];
+      });
+      _generateReport();
+    } catch (_) {}
+  }
+
+  void _goToNextDay() {
+    if (_reportDate == null) return;
+    try {
+      final current = DateTime.parse(_reportDate!);
+      final next = current.add(const Duration(days: 1));
+      final tomorrow = DateTime.now().add(const Duration(days: 1));
+      if (next.isBefore(tomorrow)) {
+        setState(() {
+          _reportDate =
+              '${next.year}-${next.month.toString().padLeft(2, '0')}-${next.day.toString().padLeft(2, '0')}';
+          _reportGenerated = false;
+          _reportEntries = [];
+        });
+        _generateReport();
+      }
+    } catch (_) {}
+  }
+
+  void _goToToday() {
+    final now = DateTime.now();
+    final todayStr =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    if (_reportDate != todayStr) {
+      setState(() {
+        _reportDate = todayStr;
+        _reportGenerated = false;
+        _reportEntries = [];
+      });
+      _generateReport();
+    }
   }
 
   Future<void> _takeScreenshot() async {
@@ -164,9 +221,12 @@ class _EkubScreenState extends State<EkubScreen>
         mimeType: 'image/png',
         name: 'Ekub_Report_${_reportDate ?? 'report'}.png',
       );
-      await Share.shareXFiles([
-        xFile,
-      ], text: 'Ekub Collection Report - ${_reportDate ?? ''}');
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [xFile],
+          text: 'Ekub Collection Report - ${_reportDate ?? ''}',
+        ),
+      );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(
@@ -274,7 +334,7 @@ class _EkubScreenState extends State<EkubScreen>
                   'Ekub Collection',
                   style: theme.textTheme.headlineSmall?.copyWith(
                     fontWeight: FontWeight.w700,
-                    color: AppTheme.textPrimary,
+                    color: Colors.white,
                   ),
                 ),
                 actions: [
@@ -282,7 +342,7 @@ class _EkubScreenState extends State<EkubScreen>
                     onPressed: _loadData,
                     icon: const Icon(
                       Icons.refresh_rounded,
-                      color: AppTheme.textPrimary,
+                      color: Colors.white,
                     ),
                     tooltip: 'Refresh',
                   ),
@@ -409,12 +469,125 @@ class _EkubScreenState extends State<EkubScreen>
   }
 
   Widget _buildReportTab(ThemeData theme) {
+    final now = DateTime.now();
+    final todayStr =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final isToday = _reportDate == todayStr;
+
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Date picker card
+          // Date navigation bar
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            decoration: BoxDecoration(
+              color: const Color(0xFF0A1628),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
+              children: [
+                IconButton(
+                  onPressed: _goToPreviousDay,
+                  icon: const Icon(
+                    Icons.chevron_left_rounded,
+                    color: Colors.white,
+                    size: 22,
+                  ),
+                  tooltip: 'Previous Day',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 32,
+                    minHeight: 32,
+                  ),
+                ),
+                Expanded(
+                  child: GestureDetector(
+                    onTap: _pickReportDate,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 8,
+                        horizontal: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withAlpha(20),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(
+                            Icons.calendar_today_outlined,
+                            color: Color(0xFFFF8C00),
+                            size: 14,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            _reportDate ?? 'Select Date',
+                            style: GoogleFonts.ibmPlexSans(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w600,
+                              fontSize: 13,
+                            ),
+                          ),
+                          if (isToday) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFF8C00),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                'Today',
+                                style: GoogleFonts.ibmPlexSans(
+                                  color: Colors.white,
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  onPressed: _goToNextDay,
+                  icon: const Icon(
+                    Icons.chevron_right_rounded,
+                    color: Colors.white,
+                    size: 22,
+                  ),
+                  tooltip: 'Next Day',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 32,
+                    minHeight: 32,
+                  ),
+                ),
+                if (!isToday)
+                  TextButton(
+                    onPressed: _goToToday,
+                    child: Text(
+                      'Today',
+                      style: GoogleFonts.ibmPlexSans(
+                        color: const Color(0xFFFF8C00),
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          // Filters card
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
@@ -440,46 +613,12 @@ class _EkubScreenState extends State<EkubScreen>
                     color: AppTheme.textPrimary,
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 6),
                 Text(
-                  'Collection Date',
+                  'Showing report for: ${_reportDate ?? 'No date selected'}',
                   style: GoogleFonts.ibmPlexSans(
-                    fontWeight: FontWeight.w600,
                     fontSize: 12,
                     color: AppTheme.textSecondary,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                GestureDetector(
-                  onTap: _pickReportDate,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 12,
-                    ),
-                    decoration: BoxDecoration(
-                      border: Border.all(color: const Color(0xFFD1D5DB)),
-                      borderRadius: BorderRadius.circular(8),
-                      color: const Color(0xFFF0F4FF),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.calendar_today_outlined,
-                          size: 16,
-                          color: AppTheme.primary,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          _reportDate ?? 'Select Date',
-                          style: GoogleFonts.ibmPlexSans(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                            color: AppTheme.textPrimary,
-                          ),
-                        ),
-                      ],
-                    ),
                   ),
                 ),
                 // Staff Name filter (shown after report is generated)
@@ -691,7 +830,7 @@ class _EkubScreenState extends State<EkubScreen>
                           padding: const EdgeInsets.symmetric(vertical: 6),
                           color: const Color(0xFF0A1628),
                           child: Text(
-                            'Daily Activity',
+                            'Awash Bank S.C',
                             textAlign: TextAlign.center,
                             style: GoogleFonts.ibmPlexSans(
                               color: Colors.white,
@@ -973,14 +1112,22 @@ class _EkubScreenState extends State<EkubScreen>
         _reportGenerated = false;
         _reportEntries = [];
       });
+      _generateReport();
     }
   }
 
-  /// Staff view: shows Ekub info without personal contribution amounts
+  /// Staff view: shows employee's own Ekub submissions with amounts
   Widget _buildStaffInfoView(ThemeData theme) {
+    final myEntries = _ekubEntries;
+    final myTotal = myEntries.fold<double>(
+      0.0,
+      (sum, m) => sum + ((m['ekub_amount'] ?? 0) as num).toDouble(),
+    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        // Summary card
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
@@ -1012,14 +1159,14 @@ class _EkubScreenState extends State<EkubScreen>
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Ekub Collection',
+                      'My Ekub Submissions',
                       style: theme.textTheme.titleMedium?.copyWith(
                         color: Colors.white,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                     Text(
-                      SupabaseService.instance.currentUser?.branch ?? 'Branch',
+                      'Total: ETB ${_fmtAmount(myTotal)} · ${myEntries.length} submission${myEntries.length == 1 ? '' : 's'}',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: Colors.white.withAlpha(204),
                       ),
@@ -1030,51 +1177,150 @@ class _EkubScreenState extends State<EkubScreen>
             ],
           ),
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 16),
+        // Weekend notice
         Container(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
-            color: AppTheme.surfaceLight,
-            borderRadius: BorderRadius.circular(14),
-            boxShadow: [
-              BoxShadow(
-                color: AppTheme.cardShadowColor,
-                blurRadius: 8,
-                offset: const Offset(0, 2),
-              ),
-            ],
+            color: Colors.amber.shade50,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: Colors.amber.shade300),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Row(
             children: [
-              Row(
-                children: [
-                  const Icon(
-                    Icons.info_outline_rounded,
-                    color: AppTheme.primary,
-                    size: 20,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Ekub Collection Activity',
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.textPrimary,
-                    ),
-                  ),
-                ],
+              Icon(
+                Icons.info_outline_rounded,
+                color: Colors.amber.shade700,
+                size: 16,
               ),
-              const SizedBox(height: 10),
-              Text(
-                'Ekub collection data is managed by the Branch Manager. '
-                'Use the Daily Report to submit your Ekub collection activities.',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: AppTheme.textSecondary,
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Ekub submission is available on Saturday and Sunday only. Submit via Daily Report.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: Colors.amber.shade800,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ),
             ],
           ),
         ),
+        const SizedBox(height: 16),
+        // Submissions list
+        if (_isLoading)
+          const Center(
+            child: Padding(
+              padding: EdgeInsets.all(32),
+              child: CircularProgressIndicator(color: AppTheme.primary),
+            ),
+          )
+        else if (myEntries.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: AppTheme.surfaceLight,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Center(
+              child: Column(
+                children: [
+                  Icon(
+                    Icons.savings_outlined,
+                    size: 40,
+                    color: Colors.grey.shade400,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'No Ekub submissions yet',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          )
+        else
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'My Submissions',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: AppTheme.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 8),
+              ...myEntries.map((entry) {
+                final ekubName = entry['ekub_name']?.toString() ?? 'Unknown';
+                final amount = (entry['ekub_amount'] ?? 0) as num;
+                final date = entry['date']?.toString() ?? '';
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFE5E7EB)),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withAlpha(8),
+                        blurRadius: 4,
+                        offset: const Offset(0, 1),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: Colors.amber.shade100,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Icon(
+                          Icons.savings_rounded,
+                          color: Colors.amber.shade700,
+                          size: 18,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              ekubName,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color: AppTheme.textPrimary,
+                              ),
+                            ),
+                            Text(
+                              date,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: AppTheme.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Text(
+                        'ETB ${_fmtAmount(amount)}',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.primary,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+            ],
+          ),
       ],
     );
   }

@@ -45,19 +45,49 @@ class _PasswordChangeActivityScreenState
     return _events.where((e) {
       final name = (e['full_name'] ?? '').toString().toLowerCase();
       final username = (e['username'] ?? '').toString().toLowerCase();
-      return name.contains(q) || username.contains(q);
+      final branch = (e['branch'] ?? '').toString().toLowerCase();
+      return name.contains(q) || username.contains(q) || branch.contains(q);
     }).toList();
+  }
+
+  String _roleLabel(String? role) {
+    switch (role) {
+      case 'manager':
+        return 'Manager';
+      case 'super_admin':
+        return 'Super Admin';
+      case 'director':
+        return 'Director';
+      case 'area_manager':
+        return 'Area Mgr';
+      default:
+        return 'Staff';
+    }
+  }
+
+  Color _roleColor(String? role) {
+    switch (role) {
+      case 'manager':
+        return Colors.blue.shade700;
+      case 'super_admin':
+        return Colors.purple.shade700;
+      case 'director':
+        return Colors.indigo.shade700;
+      case 'area_manager':
+        return Colors.teal.shade700;
+      default:
+        return Colors.grey.shade600;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     return Scaffold(
       backgroundColor: AppTheme.backgroundLight,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0A1628),
+        backgroundColor: AppTheme.primary,
         elevation: 1,
-        iconTheme: const IconThemeData(color: Color(0xFFFF8C00)),
+        iconTheme: const IconThemeData(color: Colors.white),
         leading: Padding(
           padding: const EdgeInsets.all(8.0),
           child: Image.asset(
@@ -70,17 +100,14 @@ class _PasswordChangeActivityScreenState
           'Password Change Activity',
           style: GoogleFonts.inter(
             fontWeight: FontWeight.w700,
-            color: AppTheme.textPrimary,
+            color: Colors.white,
             fontSize: 17,
           ),
         ),
         actions: [
           IconButton(
             onPressed: _loadData,
-            icon: const Icon(
-              Icons.refresh_rounded,
-              color: AppTheme.textPrimary,
-            ),
+            icon: const Icon(Icons.refresh_rounded, color: Colors.white),
             tooltip: 'Refresh',
           ),
         ],
@@ -120,7 +147,7 @@ class _PasswordChangeActivityScreenState
               child: TextField(
                 onChanged: (v) => setState(() => _searchQuery = v),
                 decoration: InputDecoration(
-                  hintText: 'Search by name or Staff ID...',
+                  hintText: 'Search by name, Staff ID, or branch...',
                   hintStyle: GoogleFonts.inter(
                     color: AppTheme.textSecondary,
                     fontSize: 13,
@@ -173,75 +200,6 @@ class _PasswordChangeActivityScreenState
               ),
             ),
             const SizedBox(height: 8),
-            // Table header
-            Container(
-              margin: const EdgeInsets.symmetric(horizontal: 12),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: AppTheme.primary.withAlpha(20),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    flex: 3,
-                    child: Text(
-                      'Employee Name',
-                      style: GoogleFonts.inter(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.primary,
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    flex: 2,
-                    child: Text(
-                      'Staff ID',
-                      style: GoogleFonts.inter(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.primary,
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    flex: 2,
-                    child: Text(
-                      'Date',
-                      style: GoogleFonts.inter(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.primary,
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    flex: 2,
-                    child: Text(
-                      'Time',
-                      style: GoogleFonts.inter(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.primary,
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    flex: 3,
-                    child: Text(
-                      'Status',
-                      style: GoogleFonts.inter(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: AppTheme.primary,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 4),
             // List
             Expanded(
               child: _isLoading
@@ -285,15 +243,15 @@ class _PasswordChangeActivityScreenState
                           final changedAt = _parseDateTime(
                             event['changed_at']?.toString() ?? '',
                           );
+                          final role = event['role']?.toString() ?? 'staff';
+                          final branch = (event['branch']?.toString() ?? '')
+                              .replaceAll(' Branch', '');
                           return Container(
-                            margin: const EdgeInsets.only(bottom: 6),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 10,
-                            ),
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.all(12),
                             decoration: BoxDecoration(
                               color: Colors.white,
-                              borderRadius: BorderRadius.circular(8),
+                              borderRadius: BorderRadius.circular(10),
                               border: Border.all(color: Colors.grey.shade200),
                               boxShadow: [
                                 BoxShadow(
@@ -303,74 +261,119 @@ class _PasswordChangeActivityScreenState
                                 ),
                               ],
                             ),
-                            child: Row(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Expanded(
-                                  flex: 3,
-                                  child: Text(
-                                    event['full_name']?.toString() ?? '-',
-                                    style: GoogleFonts.inter(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: AppTheme.textPrimary,
-                                    ),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                                Expanded(
-                                  flex: 2,
-                                  child: Text(
-                                    event['username']?.toString() ?? '-',
-                                    style: GoogleFonts.inter(
-                                      fontSize: 11,
-                                      color: AppTheme.textSecondary,
-                                    ),
-                                  ),
-                                ),
-                                Expanded(
-                                  flex: 2,
-                                  child: Text(
-                                    changedAt['date'] ?? '-',
-                                    style: GoogleFonts.inter(
-                                      fontSize: 11,
-                                      color: AppTheme.textSecondary,
-                                    ),
-                                  ),
-                                ),
-                                Expanded(
-                                  flex: 2,
-                                  child: Text(
-                                    changedAt['time'] ?? '-',
-                                    style: GoogleFonts.inter(
-                                      fontSize: 11,
-                                      color: AppTheme.textSecondary,
-                                    ),
-                                  ),
-                                ),
-                                Expanded(
-                                  flex: 3,
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 6,
-                                      vertical: 3,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: Colors.green.shade50,
-                                      borderRadius: BorderRadius.circular(6),
-                                      border: Border.all(
-                                        color: Colors.green.shade200,
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        event['full_name']?.toString() ?? '-',
+                                        style: GoogleFonts.inter(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppTheme.textPrimary,
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
-                                    child: Text(
-                                      'Password Changed Successfully',
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: Colors.green.shade50,
+                                        borderRadius: BorderRadius.circular(6),
+                                        border: Border.all(
+                                          color: Colors.green.shade200,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        '✓ Changed',
+                                        style: GoogleFonts.inter(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
+                                          color: Colors.green.shade700,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Row(
+                                  children: [
+                                    Icon(
+                                      Icons.badge_outlined,
+                                      size: 13,
+                                      color: AppTheme.textSecondary,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      event['username']?.toString() ?? '-',
                                       style: GoogleFonts.inter(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w600,
-                                        color: Colors.green.shade700,
+                                        fontSize: 12,
+                                        color: AppTheme.textSecondary,
                                       ),
-                                      overflow: TextOverflow.ellipsis,
                                     ),
-                                  ),
+                                    const SizedBox(width: 12),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: _roleColor(role).withAlpha(20),
+                                        borderRadius: BorderRadius.circular(4),
+                                        border: Border.all(
+                                          color: _roleColor(role).withAlpha(80),
+                                        ),
+                                      ),
+                                      child: Text(
+                                        _roleLabel(role),
+                                        style: GoogleFonts.inter(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w600,
+                                          color: _roleColor(role),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                Row(
+                                  children: [
+                                    Icon(
+                                      Icons.business_rounded,
+                                      size: 13,
+                                      color: AppTheme.textSecondary,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Expanded(
+                                      child: Text(
+                                        branch.isNotEmpty ? branch : '-',
+                                        style: GoogleFonts.inter(
+                                          fontSize: 12,
+                                          color: AppTheme.textSecondary,
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Icon(
+                                      Icons.access_time_rounded,
+                                      size: 13,
+                                      color: AppTheme.textSecondary,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      '${changedAt['date'] ?? '-'}  ${changedAt['time'] ?? ''}',
+                                      style: GoogleFonts.inter(
+                                        fontSize: 11,
+                                        color: AppTheme.textSecondary,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),

@@ -36,6 +36,7 @@ class _PerformerRankingReportScreenState
   final ScrollController _scrollController = ScrollController();
 
   static const List<String> _activities = [
+    'All',
     'Deposit',
     'Cash Collection',
     'A-Birr Recruitment',
@@ -58,10 +59,12 @@ class _PerformerRankingReportScreenState
   static const Map<String, String> _activityFieldMap = {
     'Deposit': 'incremental_deposit',
     'Cash Collection': 'cash_collection',
-    'A-Birr Recruitment': 'a_birr_recruitment',
-    'A-Birr Activation': 'a_birr_pro_activation',
-    'Card Recruitment': 'card_recruitment',
-    'Card Activation': 'atm_card_activation',
+    // A-Birr Recruitment is stored in a_birr_pro_activation column
+    'A-Birr Recruitment': 'a_birr_pro_activation',
+    'A-Birr Activation': 'a_birr_activation',
+    // Card Recruitment is stored in atm_card_activation column
+    'Card Recruitment': 'atm_card_activation',
+    'Card Activation': 'card_activation',
     'Biller Recruitment': 'biller_recruitment',
     'Biller Activation': 'biller_activation',
     'Customer Base': 'customer_base',
@@ -91,13 +94,24 @@ class _PerformerRankingReportScreenState
       _hasGenerated = true;
     });
     try {
-      final results = await SupabaseService.instance.getPerformerRankingFull(
-        activity: _selectedActivity,
-        fieldKey: _activityFieldMap[_selectedActivity] ?? 'incremental_deposit',
-        dateFrom: _dateFrom,
-        dateTo: _dateTo,
-        performanceType: _performanceType,
-      );
+      List<Map<String, dynamic>> results;
+      if (_selectedActivity == 'All') {
+        results = await SupabaseService.instance
+            .getPerformerRankingAllActivities(
+              dateFrom: _dateFrom,
+              dateTo: _dateTo,
+              performanceType: _performanceType,
+            );
+      } else {
+        results = await SupabaseService.instance.getPerformerRankingFull(
+          activity: _selectedActivity,
+          fieldKey:
+              _activityFieldMap[_selectedActivity] ?? 'incremental_deposit',
+          dateFrom: _dateFrom,
+          dateTo: _dateTo,
+          performanceType: _performanceType,
+        );
+      }
       if (mounted) {
         final names =
             results
@@ -233,9 +247,11 @@ class _PerformerRankingReportScreenState
   Future<void> _exportCsv() async {
     final branch = SupabaseService.instance.currentUser?.branch ?? 'Branch';
     final sb = StringBuffer();
-    sb.writeln('Daily Activity - Performer Ranking Report');
+    sb.writeln('Awash Bank S.C - Performer Ranking Report');
     sb.writeln('Branch: $branch');
-    sb.writeln('Activity: $_selectedActivity');
+    sb.writeln(
+      'Activity: ${_selectedActivity == 'All' ? 'All Activities' : _selectedActivity}',
+    );
     sb.writeln('Performance: $_performanceType');
     sb.writeln('Date Range: ${_fmtDate(_dateFrom)} - ${_fmtDate(_dateTo)}');
     sb.writeln('');
@@ -252,7 +268,7 @@ class _PerformerRankingReportScreenState
         '"${row['full_name'] ?? row['username'] ?? ''}",'
         '"${row['staff_id'] ?? ''}",'
         '"${row['branch'] ?? branch}",'
-        '$_selectedActivity,'
+        '${_selectedActivity == 'All' ? 'All Activities' : _selectedActivity},'
         '${_fmtAmount(total)},'
         '"$status"',
       );
@@ -264,7 +280,9 @@ class _PerformerRankingReportScreenState
       mimeType: 'text/csv',
       name: '$branch Performer Ranking Report.csv',
     );
-    await Share.shareXFiles([xFile], text: 'Performer Ranking Report');
+    await SharePlus.instance.share(
+      ShareParams(files: [xFile], text: 'Performer Ranking Report'),
+    );
   }
 
   Future<void> _shareScreenshot() async {
@@ -340,7 +358,9 @@ class _PerformerRankingReportScreenState
         mimeType: 'image/png',
         name: '$branch Performer Ranking Report.png',
       );
-      await Share.shareXFiles([xFile], text: 'Performer Ranking Report');
+      await SharePlus.instance.share(
+        ShareParams(files: [xFile], text: 'Performer Ranking Report'),
+      );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -360,9 +380,9 @@ class _PerformerRankingReportScreenState
     return Scaffold(
       backgroundColor: AppTheme.backgroundLight,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0A1628),
+        backgroundColor: AppTheme.primary,
         foregroundColor: Colors.white,
-        iconTheme: const IconThemeData(color: Color(0xFFFF8C00)),
+        iconTheme: const IconThemeData(color: Colors.white),
         title: Text(
           'Performer Ranking Report',
           style: GoogleFonts.ibmPlexSans(
@@ -644,7 +664,7 @@ class _PerformerRankingReportScreenState
                     padding: const EdgeInsets.symmetric(vertical: 6),
                     color: const Color(0xFF1565C0),
                     child: Text(
-                      'Daily Activity',
+                      'Awash Bank S.c',
                       textAlign: TextAlign.center,
                       style: GoogleFonts.ibmPlexSans(
                         color: Colors.white,
@@ -735,7 +755,9 @@ class _PerformerRankingReportScreenState
             children: [
               Expanded(
                 child: Text(
-                  _selectedActivity,
+                  _selectedActivity == 'All'
+                      ? 'All Activities'
+                      : _selectedActivity,
                   style: GoogleFonts.ibmPlexSans(
                     color: const Color(0xFFFF6B00),
                     fontWeight: FontWeight.w800,
@@ -931,7 +953,12 @@ class _PerformerRankingReportScreenState
                         ),
                         _dataCell(staffId, width: 70),
                         _dataCell(branch, width: 90),
-                        _dataCell(_selectedActivity, width: 80),
+                        _dataCell(
+                          _selectedActivity == 'All'
+                              ? 'All Activities'
+                              : _selectedActivity,
+                          width: 80,
+                        ),
                         _dataCell(
                           _fmtAmount(total),
                           width: 90,
@@ -958,7 +985,7 @@ class _PerformerRankingReportScreenState
           color: const Color(0xFF1565C0),
           padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
           child: Text(
-            'Total Employees Ranked: ${displayRanking.length}  |  $_performanceType  |  $_selectedActivity',
+            'Total Employees Ranked: ${displayRanking.length}  |  $_performanceType  |  ${_selectedActivity == 'All' ? 'All Activities' : _selectedActivity}',
             textAlign: TextAlign.center,
             style: GoogleFonts.ibmPlexSans(
               color: Colors.white,
@@ -988,7 +1015,7 @@ class _PerformerRankingReportScreenState
           style: GoogleFonts.playfairDisplay(
             color: Colors.white,
             fontWeight: FontWeight.w700,
-            fontSize: 10,
+            fontSize: 12,
           ),
         ),
       ),
@@ -1020,11 +1047,12 @@ class _PerformerRankingReportScreenState
           text,
           textAlign: center ? TextAlign.center : TextAlign.left,
           overflow: TextOverflow.ellipsis,
-          maxLines: 2,
+          maxLines: 1,
+          softWrap: false,
           style: GoogleFonts.playfairDisplay(
             color: effectiveColor,
             fontWeight: FontWeight.w700,
-            fontSize: 10,
+            fontSize: 12,
           ),
         ),
       ),
@@ -1055,7 +1083,7 @@ class _PerformerRankingReportScreenState
             style: GoogleFonts.playfairDisplay(
               color: color,
               fontWeight: FontWeight.w700,
-              fontSize: 9,
+              fontSize: 11,
             ),
           ),
         ),

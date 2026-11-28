@@ -90,10 +90,12 @@ class _TaskAssignmentReportScreenState
             .cast<Map<String, dynamic>>();
         if (assignments.isEmpty) {
           // Task with no assignments
-          rows.add(_buildRow(task, null));
+          final baseRow = _buildRow(task, null);
+          rows.addAll(_expandEkubRows(baseRow));
         } else {
           for (final a in assignments) {
-            rows.add(_buildRow(task, a));
+            final baseRow = _buildRow(task, a);
+            rows.addAll(_expandEkubRows(baseRow));
           }
         }
       }
@@ -177,7 +179,33 @@ class _TaskAssignmentReportScreenState
           response?['remarks']?.toString() ??
           assignment?['remarks']?.toString() ??
           '',
+      'ekub_name': task['ekub_name']?.toString() ?? '',
     };
+  }
+
+  /// Expand a single row into multiple rows if task_type == 'Ekub' and
+  /// ekub_name contains multiple Ekubs separated by ' | '.
+  List<Map<String, dynamic>> _expandEkubRows(Map<String, dynamic> row) {
+    final taskType = row['task_type']?.toString() ?? '';
+    if (taskType != 'Ekub') {
+      // Non-Ekub task: single row, ekub_name left blank
+      return [Map<String, dynamic>.from(row)..['ekub_name'] = ''];
+    }
+    final ekubRaw = row['ekub_name']?.toString() ?? '';
+    if (ekubRaw.isEmpty) {
+      return [Map<String, dynamic>.from(row)];
+    }
+    final ekubs = ekubRaw
+        .split('|')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    if (ekubs.isEmpty) {
+      return [Map<String, dynamic>.from(row)];
+    }
+    return ekubs
+        .map((ekub) => Map<String, dynamic>.from(row)..['ekub_name'] = ekub)
+        .toList();
   }
 
   String _extractDate(String dateTimeStr) {
@@ -289,10 +317,12 @@ class _TaskAssignmentReportScreenState
         mimeType: 'image/png',
         name: 'Task_Assignment_Report.png',
       );
-      await Share.shareXFiles(
-        [xFile],
-        text:
-            'Task Assignment Report - ${SupabaseService.instance.currentUser?.branch ?? 'Branch'}',
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [xFile],
+          text:
+              'Task Assignment Report - ${SupabaseService.instance.currentUser?.branch ?? 'Branch'}',
+        ),
       );
     } catch (e) {
       if (mounted) {
@@ -309,7 +339,7 @@ class _TaskAssignmentReportScreenState
       case 'Completed':
         return const Color(0xFF1B5E20);
       case 'In Progress':
-        return const Color(0xFF1565C0);
+        return AppTheme.primary;
       case 'Pending':
         return const Color(0xFFF57F17);
       case 'Expired':
@@ -324,9 +354,9 @@ class _TaskAssignmentReportScreenState
     return Scaffold(
       backgroundColor: AppTheme.backgroundLight,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0A1628),
+        backgroundColor: AppTheme.primary,
         foregroundColor: Colors.white,
-        iconTheme: const IconThemeData(color: Color(0xFFFF8C00)),
+        iconTheme: const IconThemeData(color: Colors.white),
         title: Text(
           'Task Assignment Report',
           style: GoogleFonts.ibmPlexSans(
@@ -389,7 +419,7 @@ class _TaskAssignmentReportScreenState
                   ),
                 ),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1565C0),
+                  backgroundColor: AppTheme.primary,
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   shape: RoundedRectangleBorder(
@@ -422,8 +452,8 @@ class _TaskAssignmentReportScreenState
                         ),
                       ),
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: const Color(0xFF0A1628),
-                        side: const BorderSide(color: Color(0xFF0A1628)),
+                        foregroundColor: AppTheme.primary,
+                        side: BorderSide(color: AppTheme.primary),
                         padding: const EdgeInsets.symmetric(vertical: 12),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(8),
@@ -573,7 +603,7 @@ class _TaskAssignmentReportScreenState
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFF1565C0), width: 2),
+        border: Border.all(color: AppTheme.primary, width: 2),
         boxShadow: [
           BoxShadow(
             color: AppTheme.cardShadowColor,
@@ -615,7 +645,7 @@ class _TaskAssignmentReportScreenState
                 padding: const EdgeInsets.all(10),
                 decoration: const BoxDecoration(
                   color: Colors.white,
-                  border: Border(right: BorderSide(color: Color(0xFF1565C0))),
+                  border: Border(right: BorderSide(color: AppTheme.primary)),
                 ),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -636,9 +666,9 @@ class _TaskAssignmentReportScreenState
                   Container(
                     width: double.infinity,
                     padding: const EdgeInsets.symmetric(vertical: 6),
-                    color: const Color(0xFF1565C0),
+                    color: AppTheme.primary,
                     child: Text(
-                      'Daily Activity',
+                      'Awash Bank S.C',
                       textAlign: TextAlign.center,
                       style: GoogleFonts.ibmPlexSans(
                         color: Colors.white,
@@ -664,7 +694,7 @@ class _TaskAssignmentReportScreenState
                   Container(
                     width: double.infinity,
                     padding: const EdgeInsets.symmetric(vertical: 5),
-                    color: const Color(0xFF1565C0),
+                    color: AppTheme.primary,
                     child: Text(
                       'Task Assignment Report',
                       textAlign: TextAlign.center,
@@ -684,7 +714,7 @@ class _TaskAssignmentReportScreenState
                 padding: const EdgeInsets.all(10),
                 decoration: const BoxDecoration(
                   color: Colors.white,
-                  border: Border(left: BorderSide(color: Color(0xFF1565C0))),
+                  border: Border(left: BorderSide(color: AppTheme.primary)),
                 ),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -772,7 +802,7 @@ class _TaskAssignmentReportScreenState
               _summaryChip(
                 'Total',
                 '${_filteredRows.length}',
-                const Color(0xFF1565C0),
+                AppTheme.primary,
               ),
               const SizedBox(width: 6),
               _summaryChip(
@@ -784,7 +814,7 @@ class _TaskAssignmentReportScreenState
               _summaryChip(
                 'Active',
                 '${_filteredRows.where((r) => r['assignment_status'] == 'In Progress' || r['task_status'] == 'In Progress').length}',
-                const Color(0xFF1565C0),
+                AppTheme.primary,
               ),
               const SizedBox(width: 6),
               _summaryChip(
@@ -799,26 +829,20 @@ class _TaskAssignmentReportScreenState
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 900),
+            constraints: const BoxConstraints(minWidth: 600),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Header
+                // Header row
                 Container(
                   color: Colors.black,
                   child: Row(
                     children: [
-                      _hCell('#', width: 32),
-                      _hCell('Employee Name', width: 110),
-                      _hCell('Staff ID', width: 70),
-                      _hCell('Task Title', width: 110),
-                      _hCell('Task Description', width: 130),
-                      _hCell('Assigned By', width: 90),
-                      _hCell('Assigned Date', width: 90),
-                      _hCell('Due Date', width: 80),
-                      _hCell('Status', width: 80),
-                      _hCell('Completion', width: 80),
-                      _hCell('Remarks', width: 100),
+                      _hCell('S.No', width: 44),
+                      _hCell('Assigned Staff', width: 160),
+                      _hCell('Task Type', width: 120),
+                      _hCell('Date of Assignment', width: 130),
+                      _hCell('Ekub Name', width: 160),
                     ],
                   ),
                 ),
@@ -826,43 +850,31 @@ class _TaskAssignmentReportScreenState
                 ...List.generate(_filteredRows.length, (i) {
                   final row = _filteredRows[i];
                   final isEven = i % 2 == 0;
-                  final status =
-                      row['assignment_status']?.toString().isNotEmpty == true
-                      ? row['assignment_status'].toString()
-                      : row['task_status']?.toString() ?? '';
+                  final taskType = row['task_type']?.toString() ?? '';
+                  final isEkub = taskType == 'Ekub';
+                  final ekubName = isEkub
+                      ? (row['ekub_name']?.toString() ?? '')
+                      : '';
+                  // Format assigned_date as MM/DD/YYYY for display
+                  final assignedDateRaw =
+                      row['assigned_date']?.toString() ?? '';
+                  final assignedDateDisplay = _formatDateForDisplay(
+                    assignedDateRaw,
+                  );
                   return Container(
                     color: isEven ? Colors.white : const Color(0xFFF0F4FF),
                     child: Row(
                       children: [
-                        _dCell('${i + 1}', width: 32, center: true),
+                        _dCell('${i + 1}', width: 44, center: true),
                         _dCell(
                           row['employee_name']?.toString() ?? '',
-                          width: 110,
-                          color: const Color(0xFF1565C0),
+                          width: 160,
+                          color: AppTheme.primary,
                           bold: true,
                         ),
-                        _dCell(row['staff_id']?.toString() ?? '', width: 70),
-                        _dCell(
-                          row['task_title']?.toString() ?? '',
-                          width: 110,
-                          bold: true,
-                        ),
-                        _dCell(
-                          row['task_description']?.toString() ?? '',
-                          width: 130,
-                        ),
-                        _dCell(row['assigned_by']?.toString() ?? '', width: 90),
-                        _dCell(
-                          row['assigned_date']?.toString() ?? '',
-                          width: 90,
-                        ),
-                        _dCell(row['due_date']?.toString() ?? '', width: 80),
-                        _statusDCell(status, width: 80),
-                        _dCell(
-                          row['completion_date']?.toString() ?? '',
-                          width: 80,
-                        ),
-                        _dCell(row['remarks']?.toString() ?? '', width: 100),
+                        _dCell(taskType, width: 120),
+                        _dCell(assignedDateDisplay, width: 130, center: true),
+                        _dCell(ekubName, width: 160),
                       ],
                     ),
                   );
@@ -874,7 +886,7 @@ class _TaskAssignmentReportScreenState
         // Footer
         Container(
           width: double.infinity,
-          color: const Color(0xFF1565C0),
+          color: AppTheme.primary,
           padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
           child: Text(
             'Total Assignments: ${_filteredRows.length}  |  Generated: ${_fmtDateDisplay(DateTime.now())}',
@@ -889,6 +901,17 @@ class _TaskAssignmentReportScreenState
         const SizedBox(height: 8),
       ],
     );
+  }
+
+  /// Formats a yyyy-MM-dd string to MM/DD/YYYY for display.
+  String _formatDateForDisplay(String dateStr) {
+    if (dateStr.isEmpty) return '';
+    try {
+      final dt = DateTime.parse(dateStr);
+      return '${dt.month.toString().padLeft(2, '0')}/${dt.day.toString().padLeft(2, '0')}/${dt.year}';
+    } catch (_) {
+      return dateStr;
+    }
   }
 
   Widget _summaryChip(String label, String value, Color color) {
@@ -968,7 +991,8 @@ class _TaskAssignmentReportScreenState
           text,
           textAlign: center ? TextAlign.center : TextAlign.left,
           overflow: TextOverflow.ellipsis,
-          maxLines: 2,
+          maxLines: 1,
+          softWrap: false,
           style: GoogleFonts.ibmPlexSans(
             color: color ?? AppTheme.textPrimary,
             fontWeight: bold ? FontWeight.w700 : FontWeight.w400,

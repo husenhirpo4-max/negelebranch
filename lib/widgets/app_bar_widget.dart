@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
 
@@ -19,38 +20,48 @@ class AppBarWidget extends StatelessWidget implements PreferredSizeWidget {
     this.centerTitle = false,
   });
 
+  /// Returns a compact height on mobile web, standard height otherwise.
+  static double _barHeight(BuildContext context) {
+    if (kIsWeb) {
+      final width = MediaQuery.of(context).size.width;
+      if (width < 600) return 48.0;
+      if (width < 900) return 52.0;
+    }
+    return kToolbarHeight;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    // Auto-detect if we can pop (universal back button for all users)
     final canPop = Navigator.of(context).canPop();
     final shouldShowBack = showBackButton || canPop;
+    final isCompact = kIsWeb && MediaQuery.of(context).size.width < 600;
 
     return AppBar(
-      backgroundColor: backgroundColor ?? const Color(0xFF0A1628),
+      backgroundColor: backgroundColor ?? AppTheme.primary,
       elevation: 0,
       scrolledUnderElevation: 2,
       shadowColor: AppTheme.cardShadowColor,
       centerTitle: centerTitle,
-      iconTheme: const IconThemeData(color: Color(0xFFFF8C00)),
+      toolbarHeight: _barHeight(context),
+      iconTheme: const IconThemeData(color: AppTheme.accent),
       leading: shouldShowBack
           ? IconButton(
               onPressed: () {
-                if (Navigator.of(context).canPop()) {
-                  Navigator.of(context).pop();
-                }
+                Navigator.of(context).maybePop();
               },
               icon: const Icon(Icons.arrow_back_rounded),
-              color: const Color(0xFFFF8C00),
+              color: AppTheme.accent,
+              iconSize: isCompact ? 20.0 : 24.0,
               tooltip: 'Back',
             )
           : leading ??
                 Padding(
-                  padding: const EdgeInsets.all(8.0),
+                  padding: EdgeInsets.all(isCompact ? 6.0 : 8.0),
                   child: Image.asset(
                     'assets/images/awash_logo-1784852610292.png',
                     fit: BoxFit.contain,
-                    semanticLabel: 'Daily Activity official logo',
+                    semanticLabel: 'Awash Bank official logo',
                   ),
                 ),
       title: Text(
@@ -58,12 +69,17 @@ class AppBarWidget extends StatelessWidget implements PreferredSizeWidget {
         style: theme.textTheme.headlineSmall?.copyWith(
           color: Colors.white,
           fontWeight: FontWeight.w700,
+          fontSize: isCompact ? 14.0 : null,
         ),
+        overflow: TextOverflow.ellipsis,
+        maxLines: 1,
       ),
       actions: actions,
     );
   }
 
   @override
-  Size get preferredSize => const Size.fromHeight(kToolbarHeight);
+  Size get preferredSize {
+    return const Size.fromHeight(kToolbarHeight);
+  }
 }

@@ -10,5 +10,6 @@ Widget buildFileImage(
   Color? color,
   String? semanticLabel,
 }) {
-  return const SizedBox.shrink();
+  // File-path images are not supported on web — return an empty placeholder.
+  return SizedBox(height: height, width: width);
 }

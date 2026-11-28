@@ -45,5 +45,9 @@
 	<true/>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Awash Bank Business Card needs access to save card images to your Photos library.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Awash Bank Business Card needs access to your Photos library to save card images.</string>
 </dict>
 </plist>

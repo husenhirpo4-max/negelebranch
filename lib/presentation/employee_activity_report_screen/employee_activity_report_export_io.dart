@@ -8,5 +8,5 @@ Future<void> saveOrShareEmployeeFile({
   required String shareText,
 }) async {
   final xFile = XFile.fromData(bytes, mimeType: mimeType, name: fileName);
-  await Share.shareXFiles([xFile], text: shareText);
+  await SharePlus.instance.share(ShareParams(files: [xFile], text: shareText));
 }

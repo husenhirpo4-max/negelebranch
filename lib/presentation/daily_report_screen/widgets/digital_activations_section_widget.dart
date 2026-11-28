@@ -98,6 +98,9 @@ class _ActivityWithDetails extends StatefulWidget {
   final ValueChanged<List<String>>? onDetailsChanged;
   final bool allowNegative;
 
+  /// Maximum number of digits allowed (null = no limit). Used for 7-char limit on normal employees.
+  final int? maxDigits;
+
   const _ActivityWithDetails({
     required this.controller,
     required this.label,
@@ -107,6 +110,7 @@ class _ActivityWithDetails extends StatefulWidget {
     required this.detailFieldLabels,
     this.onDetailsChanged,
     this.allowNegative = false,
+    this.maxDigits,
   });
 
   @override
@@ -138,7 +142,7 @@ class _ActivityWithDetailsState extends State<_ActivityWithDetails> {
       final value = row[field]?.text.trim() ?? '';
       final allValues = _getAllValues(field);
 
-      // Required check when activity count > 0
+      // Required check when activity count > 0 (positive only)
       if (activityCount > 0 && value.isEmpty) {
         rowErrors[field] = _FieldValidator.validateRequired(
           field,
@@ -176,12 +180,13 @@ class _ActivityWithDetailsState extends State<_ActivityWithDetails> {
 
   void _onValueChanged() {
     final v = double.tryParse(widget.controller.text.trim()) ?? 0;
-    if (v != 0 && _details.isEmpty) {
+    // Show detail rows only for positive values (not negative or zero)
+    if (v > 0 && _details.isEmpty) {
       setState(() {
         _details.add(_newRow());
         _errors.add({});
       });
-    } else if (v == 0 && _details.isNotEmpty) {
+    } else if (v <= 0 && _details.isNotEmpty) {
       setState(() {
         for (final row in _details) {
           for (var c in row.values) {
@@ -238,7 +243,7 @@ class _ActivityWithDetailsState extends State<_ActivityWithDetails> {
 
   bool get _showDetails {
     final v = double.tryParse(widget.controller.text.trim()) ?? 0;
-    return v != 0;
+    return v > 0;
   }
 
   @override
@@ -252,9 +257,12 @@ class _ActivityWithDetailsState extends State<_ActivityWithDetails> {
           keyboardType: widget.allowNegative
               ? const TextInputType.numberWithOptions(signed: true)
               : TextInputType.number,
-          inputFormatters: widget.allowNegative
-              ? [FilteringTextInputFormatter.allow(RegExp(r'^-?\d*'))]
-              : [FilteringTextInputFormatter.digitsOnly],
+          inputFormatters: [
+            if (widget.allowNegative)
+              FilteringTextInputFormatter.allow(RegExp(r'^-?\d*'))
+            else
+              FilteringTextInputFormatter.digitsOnly,
+          ],
           decoration: InputDecoration(
             labelText: widget.label,
             hintText: '0',
@@ -264,7 +272,20 @@ class _ActivityWithDetailsState extends State<_ActivityWithDetails> {
               vertical: 12,
             ),
           ),
-          validator: (v) => null, // all optional
+          validator: (v) {
+            if (v == null || v.isEmpty) return null;
+            // No leading zero validation (applies to all users including exception users)
+            final numPart = v.startsWith('-') ? v.substring(1) : v;
+            if (numPart.length > 1 && numPart.startsWith('0')) {
+              return 'No leading zeros allowed';
+            }
+            // 3-digit limit for normal employees (non-exception users): 0–999
+            if (widget.maxDigits != null &&
+                numPart.length > widget.maxDigits!) {
+              return 'Maximum ${widget.maxDigits} digits allowed (0–999)';
+            }
+            return null;
+          },
         ),
         if (_showDetails) ...[
           const SizedBox(height: 6),
@@ -495,25 +516,31 @@ class _ActivityWithDetailsState extends State<_ActivityWithDetails> {
 
 class DigitalActivationsSectionWidget extends StatelessWidget {
   final TextEditingController aBirrProCtrl;
-  final TextEditingController aBirrActivationCtrl; // NEW
+  final TextEditingController aBirrActivationCtrl;
   final TextEditingController atmCardCtrl;
-  final TextEditingController cardActivationCtrl; // NEW
+  final TextEditingController cardActivationCtrl;
   final TextEditingController billerActivationCtrl;
   final TextEditingController billerRecruitmentCtrl;
   final TextEditingController agentActivationCtrl;
   final TextEditingController posActivationCtrl;
 
-  /// When true, all fields accept negative values (Girdeg only)
+  /// When true, all fields accept negative values (exception users only)
   final bool allowNegative;
+
+  /// Maximum digits for numerical fields. Null = no limit (exception users). 7 = normal employees.
+  final int? maxDigits;
 
   // Callbacks to expose detail values to parent
   final ValueChanged<List<String>>? onABirrRecruitmentDetailsChanged;
-  final ValueChanged<List<String>>? onABirrActivationDetailsChanged; // NEW
+  final ValueChanged<List<String>>? onABirrActivationDetailsChanged;
   final ValueChanged<List<String>>? onCardRecruitmentDetailsChanged;
-  final ValueChanged<List<String>>? onCardActivationDetailsChanged; // NEW
+  final ValueChanged<List<String>>? onCardActivationDetailsChanged;
   final ValueChanged<List<String>>? onBillerActivationDetailsChanged;
   final ValueChanged<List<String>>? onBillerRecruitmentDetailsChanged;
   final ValueChanged<List<String>>? onAgentActivationDetailsChanged;
+
+  /// Built-in field keys hidden by hussienh (inactive / not on employee forms)
+  final Set<String> hiddenFields;
 
   const DigitalActivationsSectionWidget({
     super.key,
@@ -525,7 +552,9 @@ class DigitalActivationsSectionWidget extends StatelessWidget {
     required this.billerRecruitmentCtrl,
     required this.agentActivationCtrl,
     required this.posActivationCtrl,
+    this.hiddenFields = const {},
     this.allowNegative = false,
+    this.maxDigits,
     this.onABirrRecruitmentDetailsChanged,
     this.onABirrActivationDetailsChanged,
     this.onCardRecruitmentDetailsChanged,
@@ -603,113 +632,149 @@ class DigitalActivationsSectionWidget extends StatelessWidget {
             child: Column(
               children: [
                 // A-Birr Recruitment — Phone Number only (10 digits)
-                _ActivityWithDetails(
-                  controller: aBirrProCtrl,
-                  label: 'A-Birr Recruitment',
-                  icon: Icons.mobile_friendly_rounded,
-                  color: AppTheme.primary,
-                  detailFields: const ['phone_number'],
-                  detailFieldLabels: const {'phone_number': 'Phone Number'},
-                  onDetailsChanged: onABirrRecruitmentDetailsChanged,
-                  allowNegative: allowNegative,
-                ),
-                const SizedBox(height: 12),
-                // A-Birr Activation — Phone Number (10 digits)
-                _ActivityWithDetails(
-                  controller: aBirrActivationCtrl,
-                  label: 'A-Birr Activation',
-                  icon: Icons.mobile_screen_share_rounded,
-                  color: const Color(0xFF1565C0),
-                  detailFields: const ['phone_number'],
-                  detailFieldLabels: const {'phone_number': 'Phone Number'},
-                  onDetailsChanged: onABirrActivationDetailsChanged,
-                  allowNegative: allowNegative,
-                ),
-                const SizedBox(height: 12),
-                // Card Recruitment — PAN Number (16 digits)
-                _ActivityWithDetails(
-                  controller: atmCardCtrl,
-                  label: 'Card Recruitment',
-                  icon: Icons.credit_card_rounded,
-                  color: AppTheme.secondary,
-                  detailFields: const ['pan_number'],
-                  detailFieldLabels: const {'pan_number': 'PAN Number'},
-                  onDetailsChanged: onCardRecruitmentDetailsChanged,
-                  allowNegative: allowNegative,
-                ),
-                const SizedBox(height: 12),
-                // Card Activation — PAN Number (16 digits)
-                _ActivityWithDetails(
-                  controller: cardActivationCtrl,
-                  label: 'Card Activation',
-                  icon: Icons.credit_score_rounded,
-                  color: const Color(0xFF00695C),
-                  detailFields: const ['pan_number'],
-                  detailFieldLabels: const {'pan_number': 'PAN Number'},
-                  onDetailsChanged: onCardActivationDetailsChanged,
-                  allowNegative: allowNegative,
-                ),
-                const SizedBox(height: 12),
-                // Biller Recruitment — Biller ID (6 digits)
-                _ActivityWithDetails(
-                  controller: billerRecruitmentCtrl,
-                  label: 'Biller Recruitment',
-                  icon: Icons.person_add_rounded,
-                  color: const Color(0xFF00897B),
-                  detailFields: const ['biller_id'],
-                  detailFieldLabels: const {'biller_id': 'Biller ID'},
-                  onDetailsChanged: onBillerRecruitmentDetailsChanged,
-                  allowNegative: allowNegative,
-                ),
-                const SizedBox(height: 12),
-                // Biller Activation — Biller ID (6 digits)
-                _ActivityWithDetails(
-                  controller: billerActivationCtrl,
-                  label: 'Biller Activation',
-                  icon: Icons.receipt_long_rounded,
-                  color: const Color(0xFF7B1FA2),
-                  detailFields: const ['biller_id'],
-                  detailFieldLabels: const {'biller_id': 'Biller ID'},
-                  onDetailsChanged: onBillerActivationDetailsChanged,
-                  allowNegative: allowNegative,
-                ),
-                const SizedBox(height: 12),
-                // Agent Activation — Agent ID (6 digits)
-                _ActivityWithDetails(
-                  controller: agentActivationCtrl,
-                  label: 'Agent Activation',
-                  icon: Icons.support_agent_rounded,
-                  color: AppTheme.accent,
-                  detailFields: const ['agent_id'],
-                  detailFieldLabels: const {'agent_id': 'Agent ID'},
-                  onDetailsChanged: onAgentActivationDetailsChanged,
-                  allowNegative: allowNegative,
-                ),
-                const SizedBox(height: 12),
-                // POS — no detail rows
-                TextFormField(
-                  controller: posActivationCtrl,
-                  keyboardType: allowNegative
-                      ? const TextInputType.numberWithOptions(signed: true)
-                      : TextInputType.number,
-                  inputFormatters: allowNegative
-                      ? [FilteringTextInputFormatter.allow(RegExp(r'^-?\d*'))]
-                      : [FilteringTextInputFormatter.digitsOnly],
-                  decoration: InputDecoration(
-                    labelText: 'POS Activation',
-                    hintText: '0',
-                    prefixIcon: Icon(
-                      Icons.point_of_sale_rounded,
-                      color: AppTheme.warning,
-                      size: 18,
-                    ),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 12,
-                    ),
+                if (!hiddenFields.contains('a_birr_pro_activation')) ...[
+                  _ActivityWithDetails(
+                    controller: aBirrProCtrl,
+                    label: 'A-Birr Recruitment',
+                    icon: Icons.mobile_friendly_rounded,
+                    color: AppTheme.primary,
+                    detailFields: const ['phone_number'],
+                    detailFieldLabels: const {'phone_number': 'Phone Number'},
+                    onDetailsChanged: onABirrRecruitmentDetailsChanged,
+                    allowNegative: allowNegative,
+                    maxDigits: maxDigits,
                   ),
-                  validator: (v) => null,
-                ),
+                  const SizedBox(height: 12),
+                ],
+                // A-Birr Activation — Phone Number (10 digits)
+                if (!hiddenFields.contains('a_birr_activation')) ...[
+                  _ActivityWithDetails(
+                    controller: aBirrActivationCtrl,
+                    label: 'A-Birr Activation',
+                    icon: Icons.mobile_screen_share_rounded,
+                    color: const Color(0xFF1565C0),
+                    detailFields: const ['phone_number'],
+                    detailFieldLabels: const {'phone_number': 'Phone Number'},
+                    onDetailsChanged: onABirrActivationDetailsChanged,
+                    allowNegative: allowNegative,
+                    maxDigits: maxDigits,
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                // Card Recruitment — PAN Number (16 digits)
+                if (!hiddenFields.contains('atm_card_activation')) ...[
+                  _ActivityWithDetails(
+                    controller: atmCardCtrl,
+                    label: 'Card Recruitment',
+                    icon: Icons.credit_card_rounded,
+                    color: AppTheme.secondary,
+                    detailFields: const ['pan_number'],
+                    detailFieldLabels: const {'pan_number': 'PAN Number'},
+                    onDetailsChanged: onCardRecruitmentDetailsChanged,
+                    allowNegative: allowNegative,
+                    maxDigits: maxDigits,
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                // Card Activation — PAN Number (16 digits)
+                if (!hiddenFields.contains('card_activation')) ...[
+                  _ActivityWithDetails(
+                    controller: cardActivationCtrl,
+                    label: 'Card Activation',
+                    icon: Icons.credit_score_rounded,
+                    color: const Color(0xFF00695C),
+                    detailFields: const ['pan_number'],
+                    detailFieldLabels: const {'pan_number': 'PAN Number'},
+                    onDetailsChanged: onCardActivationDetailsChanged,
+                    allowNegative: allowNegative,
+                    maxDigits: maxDigits,
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                // Biller Recruitment — Biller ID (6 digits)
+                if (!hiddenFields.contains('biller_recruitment')) ...[
+                  _ActivityWithDetails(
+                    controller: billerRecruitmentCtrl,
+                    label: 'Biller Recruitment',
+                    icon: Icons.person_add_rounded,
+                    color: const Color(0xFF00897B),
+                    detailFields: const ['biller_id'],
+                    detailFieldLabels: const {'biller_id': 'Biller ID'},
+                    onDetailsChanged: onBillerRecruitmentDetailsChanged,
+                    allowNegative: allowNegative,
+                    maxDigits: maxDigits,
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                // Biller Activation — Biller ID (6 digits)
+                if (!hiddenFields.contains('biller_activation')) ...[
+                  _ActivityWithDetails(
+                    controller: billerActivationCtrl,
+                    label: 'Biller Activation',
+                    icon: Icons.receipt_long_rounded,
+                    color: const Color(0xFF7B1FA2),
+                    detailFields: const ['biller_id'],
+                    detailFieldLabels: const {'biller_id': 'Biller ID'},
+                    onDetailsChanged: onBillerActivationDetailsChanged,
+                    allowNegative: allowNegative,
+                    maxDigits: maxDigits,
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                // Agent & POS Activations (one standard activity: agent_pos_activation)
+                if (!hiddenFields.contains('agent_pos_activation')) ...[
+                  // Agent Activation — Agent ID (6 digits)
+                  _ActivityWithDetails(
+                    controller: agentActivationCtrl,
+                    label: 'Agent Activation',
+                    icon: Icons.support_agent_rounded,
+                    color: AppTheme.accent,
+                    detailFields: const ['agent_id'],
+                    detailFieldLabels: const {'agent_id': 'Agent ID'},
+                    onDetailsChanged: onAgentActivationDetailsChanged,
+                    allowNegative: allowNegative,
+                    maxDigits: maxDigits,
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                // POS — no detail rows
+                if (!hiddenFields.contains('pos_activation')) ...[
+                  TextFormField(
+                    controller: posActivationCtrl,
+                    keyboardType: allowNegative
+                        ? const TextInputType.numberWithOptions(signed: true)
+                        : TextInputType.number,
+                    inputFormatters: allowNegative
+                        ? [FilteringTextInputFormatter.allow(RegExp(r'^-?\d*'))]
+                        : [FilteringTextInputFormatter.digitsOnly],
+                    decoration: InputDecoration(
+                      labelText: 'POS Activation',
+                      hintText: '0',
+                      prefixIcon: Icon(
+                        Icons.point_of_sale_rounded,
+                        color: AppTheme.warning,
+                        size: 18,
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 12,
+                      ),
+                    ),
+                    validator: (v) {
+                      if (v == null || v.isEmpty) return null;
+                      // No leading zero validation
+                      final numPart = v.startsWith('-') ? v.substring(1) : v;
+                      if (numPart.length > 1 && numPart.startsWith('0')) {
+                        return 'No leading zeros allowed';
+                      }
+                      // 3-digit limit for normal employees (0–999)
+                      if (maxDigits != null && numPart.length > maxDigits!) {
+                        return 'Maximum $maxDigits digits allowed (0–999)';
+                      }
+                      return null;
+                    },
+                  ),
+                ],
               ],
             ),
           ),

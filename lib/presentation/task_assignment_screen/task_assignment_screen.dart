@@ -27,10 +27,13 @@ class _TaskAssignmentScreenState extends State<TaskAssignmentScreen>
   final GlobalKey _tableKey = GlobalKey();
 
   StaffUser? get _currentUser => SupabaseService.instance.currentUser;
-  bool get _isManager => _currentUser?.isManager ?? false;
+  bool get _isManager =>
+      (_currentUser?.isManager ?? false) ||
+      (_currentUser?.isSuperAdmin ?? false);
   bool get _isGirdeg => _currentUser?.isGirdeg ?? false;
   bool get _isHayter => _currentUser?.isHayter ?? false;
-  bool get _canCreateTasks => _currentUser?.canCreateTasks ?? false;
+  bool get _canCreateTasks =>
+      _isManager || (_currentUser?.canCreateTasks ?? false);
 
   @override
   void initState() {
@@ -259,7 +262,7 @@ class _TaskAssignmentScreenState extends State<TaskAssignmentScreen>
 <div class="header">
   <div>
     <h1>📋 Task Assignments</h1>
-    <h2>A/Negele Branch – Daily Activity</h2>
+    <h2>A/Negele Branch – Awash Bank</h2>
   </div>
 </div>
 <div class="meta">
@@ -619,7 +622,7 @@ class _TaskAssignmentScreenState extends State<TaskAssignmentScreen>
                                             ),
                                       ),
                                       Text(
-                                        'A/Negele Branch – Daily Activity',
+                                        'A/Negele Branch – Awash Bank',
                                         style: theme.textTheme.bodySmall
                                             ?.copyWith(color: Colors.white70),
                                       ),
@@ -1123,7 +1126,7 @@ class _TaskAssignmentScreenState extends State<TaskAssignmentScreen>
                 onSelected: (val) async {
                   if (val == 'view') _openTaskDetail(task);
                   if (val == 'edit' && _isManager) _openEditTask(task);
-                  if (val == 'delete' && _isManager) _confirmDeleteTask(task);
+                  if (val == 'delete' && _isManager) _deleteTask(task);
                   if (val == 'export') _exportTask(task);
                 },
                 itemBuilder: (_) => [
@@ -1144,7 +1147,7 @@ class _TaskAssignmentScreenState extends State<TaskAssignmentScreen>
                         children: [
                           Icon(Icons.edit_rounded, size: 16),
                           SizedBox(width: 6),
-                          Text('Edit / Amend', style: TextStyle(fontSize: 13)),
+                          Text('Edit', style: TextStyle(fontSize: 13)),
                         ],
                       ),
                     ),
@@ -1154,7 +1157,7 @@ class _TaskAssignmentScreenState extends State<TaskAssignmentScreen>
                       child: Row(
                         children: [
                           Icon(
-                            Icons.delete_rounded,
+                            Icons.delete_outline_rounded,
                             size: 16,
                             color: Colors.red,
                           ),
@@ -1228,118 +1231,131 @@ class _TaskAssignmentScreenState extends State<TaskAssignmentScreen>
   }
 
   Future<void> _openTaskDetail(Map<String, dynamic> task) async {
-    try {
-      final assignments = await SupabaseService.instance.getTaskAssignments(
-        task['id']?.toString() ?? '',
-      );
-      if (!mounted) return;
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) =>
-              TaskDetailScreen(task: task, assignments: assignments),
-        ),
-      ).then((_) => _loadTasks());
-    } catch (e) {
-      if (mounted) {
-        _showSnack(
-          'Unable to load task details. Please try again.',
-          isError: true,
-        );
-      }
-    }
+    final assignments = await SupabaseService.instance.getTaskAssignments(
+      task['id'],
+    );
+    if (!mounted) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => TaskDetailScreen(task: task, assignments: assignments),
+      ),
+    );
   }
 
-  void _openEditTask(Map<String, dynamic> task) async {
-    try {
-      final assignments = await SupabaseService.instance.getTaskAssignments(
-        task['id']?.toString() ?? '',
-      );
-      if (!mounted) return;
-      showModalBottomSheet(
-        context: context,
-        isScrollControlled: true,
-        backgroundColor: Colors.transparent,
-        builder: (_) => _EditTaskSheet(
-          task: task,
-          assignments: assignments,
-          onUpdated: _loadTasks,
-        ),
-      );
-    } catch (e) {
-      if (mounted) {
-        _showSnack(
-          'Unable to load task for editing. Please try again.',
-          isError: true,
-        );
-      }
-    }
-  }
-
-  Future<void> _confirmDeleteTask(Map<String, dynamic> task) async {
-    final confirm = await showDialog<bool>(
+  Future<void> _deleteTask(Map<String, dynamic> task) async {
+    if (!_isManager) return;
+    final confirmed = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Delete Task'),
-        content: Text(
-          'Are you sure you want to delete this task?\n\n"${task['title']}"\n\nThis will remove it from all active employee task lists.',
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.delete_outline_rounded, color: Colors.red, size: 20),
+            SizedBox(width: 8),
+            Text('Delete Task Assignment'),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Are you sure you want to delete this Task Assignment? This action cannot be undone.',
+              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Task: ${task['title'] ?? ''}',
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+            Text(
+              'Priority: ${task['priority'] ?? 'Normal'}',
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+          ],
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
+            onPressed: () => Navigator.pop(ctx, false),
             child: const Text('Cancel'),
           ),
           ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () => Navigator.pop(context, true),
             child: const Text('Delete', style: TextStyle(color: Colors.white)),
           ),
         ],
       ),
     );
-    if (confirm == true && mounted) {
+
+    if (confirmed == true && mounted) {
       try {
-        final success = await SupabaseService.instance.deleteTask(
-          task['id']?.toString() ?? '',
-        );
+        final taskId = task['id']?.toString() ?? '';
+        if (taskId.isEmpty) return;
+
+        final manager = _currentUser!;
+        final now = DateTime.now();
+
+        // Write audit trail before deletion
+        await SupabaseService.instance.client.from('task_audit_log').insert({
+          'id': 'TAUDIT-DEL-${now.millisecondsSinceEpoch}-${manager.username}',
+          'task_id': taskId,
+          'action': 'deleted',
+          'performed_by': manager.username,
+          'performed_by_name': manager.fullName,
+          'notes': 'Task deleted by manager: ${task['title'] ?? ''}',
+          'performed_at': now.toIso8601String(),
+          'created_at': now.toIso8601String(),
+        });
+
+        // Delete task assignments first
+        await SupabaseService.instance.client
+            .from('task_assignments')
+            .delete()
+            .eq('task_id', taskId);
+
+        // Delete the task
+        await SupabaseService.instance.client
+            .from('tasks')
+            .delete()
+            .eq('id', taskId);
+
         if (mounted) {
-          _showSnack(
-            success
-                ? 'Task deleted successfully'
-                : 'Unable to complete this action. Please try again or contact the administrator.',
-            isError: !success,
-          );
-          if (success) _loadTasks();
+          _showSnack('Task assignment deleted successfully');
+          _loadTasks();
         }
       } catch (e) {
         if (mounted) {
-          _showSnack(
-            'Unable to complete this action. Please try again or contact the administrator.',
-            isError: true,
-          );
+          _showSnack('Failed to delete task: $e', isError: true);
         }
       }
     }
   }
 
+  void _openEditTask(Map<String, dynamic> task) async {
+    final assignments = await SupabaseService.instance.getTaskAssignments(
+      task['id'],
+    );
+    if (!mounted) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => TaskDetailScreen(task: task, assignments: assignments),
+      ),
+    ).then((_) => _loadTasks());
+  }
+
   void _exportTask(Map<String, dynamic> task) async {
-    try {
-      final assignments = await SupabaseService.instance.getTaskAssignments(
-        task['id']?.toString() ?? '',
-      );
-      if (!mounted) return;
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) =>
-              TaskDetailScreen(task: task, assignments: assignments),
-        ),
-      );
-    } catch (e) {
-      if (mounted) {
-        _showSnack('Unable to load task. Please try again.', isError: true);
-      }
-    }
+    final assignments = await SupabaseService.instance.getTaskAssignments(
+      task['id'],
+    );
+    if (!mounted) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => TaskDetailScreen(task: task, assignments: assignments),
+      ),
+    );
   }
 
   Widget _chip(String label, Color color) {
@@ -1411,7 +1427,8 @@ class _CreateTaskSheetState extends State<_CreateTaskSheet> {
 
   String _taskType = 'Agent Activation';
   String _priority = 'Normal';
-  String? _selectedEkub;
+  // For Ekub task type: list of selected Ekub names (multi-Ekub support)
+  List<String?> _selectedEkubs = [null];
   DateTime _startDt = DateTime.now();
   DateTime _dueDt = DateTime.now().add(const Duration(hours: 24));
   List<StaffUser> _allStaff = [];
@@ -1419,15 +1436,7 @@ class _CreateTaskSheetState extends State<_CreateTaskSheet> {
   bool _isLoading = false;
   bool _isSaving = false;
 
-  // Multi-Ekub: list of {ekub_name, staff_rows: [username?]}
-  final List<Map<String, dynamic>> _multiEkubRows = [
-    {
-      'ekub_name': null,
-      'staff_rows': <String?>[null],
-    },
-  ];
-
-  // For Ekub task type: list of staff selections (one per row) — legacy single-ekub
+  // For Ekub task type: list of staff selections (one per row)
   List<String?> _ekubStaffSelections = [null];
 
   // Fixed Ekub list — 11 predefined options
@@ -1512,36 +1521,31 @@ class _CreateTaskSheetState extends State<_CreateTaskSheet> {
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
 
+    // For Ekub task type, validate at least one Ekub selected and at least one staff
     if (_taskType == 'Ekub') {
-      // Validate multi-ekub rows
-      for (int i = 0; i < _multiEkubRows.length; i++) {
-        final row = _multiEkubRows[i];
-        if (row['ekub_name'] == null) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Please select Ekub for row ${i + 1}')),
-          );
-          return;
-        }
-        final staffRows = (row['staff_rows'] as List<String?>);
-        final validStaff = staffRows.where((s) => s != null).toList();
-        if (validStaff.isEmpty) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                'Please assign at least one staff to ${row['ekub_name']}',
-              ),
-            ),
-          );
-          return;
-        }
+      final validEkubs = _selectedEkubs
+          .where((e) => e != null && e.isNotEmpty)
+          .toSet()
+          .toList();
+      if (validEkubs.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Please select at least one Ekub')),
+        );
+        return;
       }
-
-      // Collect all unique staff usernames
+      final validStaff = _ekubStaffSelections.where((s) => s != null).toList();
+      if (validStaff.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Please select at least one staff member'),
+          ),
+        );
+        return;
+      }
+      // Populate _selectedUsernames from ekub staff selections
       _selectedUsernames.clear();
-      for (final row in _multiEkubRows) {
-        for (final s in (row['staff_rows'] as List<String?>)) {
-          if (s != null) _selectedUsernames.add(s);
-        }
+      for (final s in _ekubStaffSelections) {
+        if (s != null) _selectedUsernames.add(s);
       }
     } else {
       if (_selectedUsernames.isEmpty) {
@@ -1557,45 +1561,24 @@ class _CreateTaskSheetState extends State<_CreateTaskSheet> {
       final selectedStaff = _allStaff
           .where((s) => _selectedUsernames.contains(s.username))
           .toList();
-
-      // Build ekub assignments for multi-ekub
-      List<Map<String, dynamic>>? ekubAssignments;
+      // For multi-Ekub: join all selected Ekub names with " | " separator
+      String? ekubNameForTask;
       if (_taskType == 'Ekub') {
-        ekubAssignments = _multiEkubRows.map((row) {
-          final staffUsernames = (row['staff_rows'] as List<String?>)
-              .where((s) => s != null)
-              .cast<String>()
-              .toList();
-          final staffNames = staffUsernames.map((u) {
-            final staff = _allStaff.firstWhere(
-              (s) => s.username == u,
-              orElse: () => StaffUser(
-                id: '',
-                username: u,
-                fullName: u,
-                team: '',
-                role: 'staff',
-              ),
-            );
-            return staff.fullName;
-          }).toList();
-          return {
-            'ekub_name': row['ekub_name'] as String,
-            'staff_usernames': staffUsernames,
-            'staff_names': staffNames,
-          };
-        }).toList();
+        final validEkubs = _selectedEkubs
+            .where((e) => e != null && e.isNotEmpty)
+            .toSet()
+            .toList();
+        ekubNameForTask = validEkubs.join(' | ');
       }
-
-      final success = await SupabaseService.instance.createTaskWithMultiEkub(
+      final success = await SupabaseService.instance.createTask(
         title: _titleCtrl.text.trim(),
         taskType: _taskType,
         description: _descCtrl.text.trim(),
         priority: _priority,
+        ekubName: _taskType == 'Ekub' ? ekubNameForTask : null,
         startDatetime: _startDt,
         dueDatetime: _dueDt,
         assignedEmployees: selectedStaff,
-        ekubAssignments: ekubAssignments,
       );
       if (mounted) {
         if (success) {
@@ -1718,323 +1701,89 @@ class _CreateTaskSheetState extends State<_CreateTaskSheet> {
                                 .toList(),
                             onChanged: (v) => setState(() {
                               _taskType = v ?? _taskType;
-                              _selectedEkub = null;
+                              _selectedEkubs = [null];
                               _ekubStaffSelections = [null];
                               _selectedUsernames.clear();
                             }),
                           ),
 
-                          // ── Ekub Task Type: Multi-Ekub / Multi-Staff Table ──
+                          // ── Ekub Task Type: Multi-Ekub + Staff dropdowns ──
                           if (_taskType == 'Ekub') ...[
                             const SizedBox(height: 14),
-                            _sectionLabel(theme, 'Ekub & Staff Assignment *'),
-                            // Table header
+                            _sectionLabel(theme, 'Ekub Selection *'),
                             Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 8,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF0A1628),
-                                borderRadius: const BorderRadius.vertical(
-                                  top: Radius.circular(10),
-                                ),
-                              ),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    flex: 5,
-                                    child: Text(
-                                      'Ekub',
-                                      style: theme.textTheme.labelMedium
-                                          ?.copyWith(
-                                            color: const Color(0xFFFF8C00),
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                    ),
-                                  ),
-                                  Expanded(
-                                    flex: 5,
-                                    child: Text(
-                                      'Assigned Staff',
-                                      style: theme.textTheme.labelMedium
-                                          ?.copyWith(
-                                            color: const Color(0xFFFF8C00),
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 32),
-                                ],
-                              ),
-                            ),
-                            Container(
+                              padding: const EdgeInsets.all(12),
                               decoration: BoxDecoration(
                                 color: const Color(0xFFF0F4FF),
+                                borderRadius: BorderRadius.circular(10),
                                 border: Border.all(
                                   color: AppTheme.primary.withAlpha(60),
-                                ),
-                                borderRadius: const BorderRadius.vertical(
-                                  bottom: Radius.circular(10),
                                 ),
                               ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  // Each Ekub row
-                                  ..._multiEkubRows.asMap().entries.map((
-                                    ekubEntry,
+                                  Text(
+                                    'Select Ekub(s)',
+                                    style: theme.textTheme.labelMedium
+                                        ?.copyWith(
+                                          fontWeight: FontWeight.w700,
+                                          color: AppTheme.primary,
+                                        ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  // Multi-Ekub rows
+                                  ..._selectedEkubs.asMap().entries.map((
+                                    entry,
                                   ) {
-                                    final ekubIdx = ekubEntry.key;
-                                    final ekubRow = ekubEntry.value;
-                                    final staffRows =
-                                        ekubRow['staff_rows'] as List<String?>;
-                                    return Container(
-                                      decoration: BoxDecoration(
-                                        border: ekubIdx > 0
-                                            ? Border(
-                                                top: BorderSide(
-                                                  color: AppTheme.primary
-                                                      .withAlpha(40),
-                                                ),
-                                              )
-                                            : null,
-                                      ),
-                                      padding: const EdgeInsets.all(10),
+                                    final idx = entry.key;
+                                    final selectedEkub = entry.value;
+                                    return Padding(
+                                      padding: const EdgeInsets.only(bottom: 8),
                                       child: Row(
                                         crossAxisAlignment:
-                                            CrossAxisAlignment.start,
+                                            CrossAxisAlignment.center,
                                         children: [
-                                          // Ekub dropdown
                                           Expanded(
-                                            flex: 5,
-                                            child: Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: [
-                                                Container(
-                                                  decoration: BoxDecoration(
-                                                    color: Colors.white,
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                          8,
-                                                        ),
-                                                    border: Border.all(
-                                                      color:
-                                                          Colors.grey.shade300,
-                                                    ),
-                                                  ),
-                                                  padding:
-                                                      const EdgeInsets.symmetric(
-                                                        horizontal: 8,
-                                                      ),
-                                                  child: DropdownButtonHideUnderline(
-                                                    child: DropdownButton<String>(
-                                                      value:
-                                                          ekubRow['ekub_name']
-                                                              as String?,
-                                                      hint: const Text(
-                                                        'Select Ekub',
-                                                        style: TextStyle(
-                                                          fontSize: 12,
-                                                        ),
-                                                      ),
-                                                      isExpanded: true,
-                                                      items: _ekubOptions
-                                                          .map(
-                                                            (
-                                                              e,
-                                                            ) => DropdownMenuItem(
-                                                              value: e,
-                                                              child: Text(
-                                                                e,
-                                                                overflow:
-                                                                    TextOverflow
-                                                                        .ellipsis,
-                                                                style:
-                                                                    const TextStyle(
-                                                                      fontSize:
-                                                                          12,
-                                                                    ),
-                                                              ),
-                                                            ),
-                                                          )
-                                                          .toList(),
-                                                      onChanged: (v) => setState(
-                                                        () {
-                                                          _multiEkubRows[ekubIdx]['ekub_name'] =
-                                                              v;
-                                                        },
+                                            child: DropdownButtonFormField<String>(
+                                              initialValue: selectedEkub,
+                                              decoration: _inputDec(
+                                                'Select Ekub ${idx + 1}',
+                                              ),
+                                              items: _ekubOptions
+                                                  .map(
+                                                    (e) => DropdownMenuItem(
+                                                      value: e,
+                                                      child: Text(
+                                                        e,
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
                                                       ),
                                                     ),
-                                                  ),
-                                                ),
-                                              ],
+                                                  )
+                                                  .toList(),
+                                              onChanged: (v) => setState(() {
+                                                _selectedEkubs[idx] = v;
+                                              }),
+                                              validator: idx == 0
+                                                  ? (v) =>
+                                                        (v == null || v.isEmpty)
+                                                        ? 'Please select an Ekub'
+                                                        : null
+                                                  : null,
                                             ),
                                           ),
                                           const SizedBox(width: 8),
-                                          // Staff rows for this Ekub
-                                          Expanded(
-                                            flex: 5,
-                                            child: Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: [
-                                                ...staffRows.asMap().entries.map((
-                                                  staffEntry,
-                                                ) {
-                                                  final staffIdx =
-                                                      staffEntry.key;
-                                                  final selectedStaff =
-                                                      staffEntry.value;
-                                                  return Padding(
-                                                    padding:
-                                                        const EdgeInsets.only(
-                                                          bottom: 6,
-                                                        ),
-                                                    child: Row(
-                                                      children: [
-                                                        Expanded(
-                                                          child: Container(
-                                                            decoration: BoxDecoration(
-                                                              color:
-                                                                  Colors.white,
-                                                              borderRadius:
-                                                                  BorderRadius.circular(
-                                                                    8,
-                                                                  ),
-                                                              border: Border.all(
-                                                                color: Colors
-                                                                    .grey
-                                                                    .shade300,
-                                                              ),
-                                                            ),
-                                                            padding:
-                                                                const EdgeInsets.symmetric(
-                                                                  horizontal: 8,
-                                                                ),
-                                                            child: DropdownButtonHideUnderline(
-                                                              child: DropdownButton<String>(
-                                                                value:
-                                                                    selectedStaff,
-                                                                hint: const Text(
-                                                                  'Staff',
-                                                                  style:
-                                                                      TextStyle(
-                                                                        fontSize:
-                                                                            12,
-                                                                      ),
-                                                                ),
-                                                                isExpanded:
-                                                                    true,
-                                                                items: _allStaff.map((
-                                                                  s,
-                                                                ) {
-                                                                  return DropdownMenuItem<
-                                                                    String
-                                                                  >(
-                                                                    value: s
-                                                                        .username,
-                                                                    child: Text(
-                                                                      s.fullName,
-                                                                      overflow:
-                                                                          TextOverflow
-                                                                              .ellipsis,
-                                                                      style: const TextStyle(
-                                                                        fontSize:
-                                                                            12,
-                                                                      ),
-                                                                    ),
-                                                                  );
-                                                                }).toList(),
-                                                                onChanged: (v) => setState(() {
-                                                                  (_multiEkubRows[ekubIdx]['staff_rows']
-                                                                          as List<
-                                                                            String?
-                                                                          >)[staffIdx] =
-                                                                      v;
-                                                                }),
-                                                              ),
-                                                            ),
-                                                          ),
-                                                        ),
-                                                        if (staffIdx > 0)
-                                                          IconButton(
-                                                            onPressed: () => setState(
-                                                              () {
-                                                                (_multiEkubRows[ekubIdx]['staff_rows']
-                                                                        as List<
-                                                                          String?
-                                                                        >)
-                                                                    .removeAt(
-                                                                      staffIdx,
-                                                                    );
-                                                              },
-                                                            ),
-                                                            icon: const Icon(
-                                                              Icons
-                                                                  .remove_circle_outline,
-                                                              color: Colors.red,
-                                                              size: 18,
-                                                            ),
-                                                            padding:
-                                                                EdgeInsets.zero,
-                                                            constraints:
-                                                                const BoxConstraints(
-                                                                  minWidth: 28,
-                                                                  minHeight: 28,
-                                                                ),
-                                                          )
-                                                        else
-                                                          const SizedBox(
-                                                            width: 28,
-                                                          ),
-                                                      ],
-                                                    ),
-                                                  );
-                                                }),
-                                                // Add Staff (+) for this Ekub
-                                                TextButton.icon(
-                                                  onPressed: () => setState(() {
-                                                    (_multiEkubRows[ekubIdx]['staff_rows']
-                                                            as List<String?>)
-                                                        .add(null);
-                                                  }),
-                                                  icon: const Icon(
-                                                    Icons.add_circle_outline,
-                                                    size: 14,
-                                                  ),
-                                                  label: const Text(
-                                                    'Add Staff (+)',
-                                                    style: TextStyle(
-                                                      fontSize: 12,
-                                                    ),
-                                                  ),
-                                                  style: TextButton.styleFrom(
-                                                    foregroundColor:
-                                                        AppTheme.primary,
-                                                    padding:
-                                                        const EdgeInsets.symmetric(
-                                                          horizontal: 4,
-                                                          vertical: 2,
-                                                        ),
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                          // Remove Ekub row button
-                                          if (ekubIdx > 0)
+                                          // Remove button (except first row)
+                                          if (idx > 0)
                                             IconButton(
                                               onPressed: () => setState(() {
-                                                _multiEkubRows.removeAt(
-                                                  ekubIdx,
-                                                );
+                                                _selectedEkubs.removeAt(idx);
                                               }),
                                               icon: const Icon(
-                                                Icons.delete_outline_rounded,
+                                                Icons.remove_circle_outline,
                                                 color: Colors.red,
-                                                size: 20,
+                                                size: 22,
                                               ),
                                               padding: EdgeInsets.zero,
                                               constraints: const BoxConstraints(
@@ -2048,35 +1797,177 @@ class _CreateTaskSheetState extends State<_CreateTaskSheet> {
                                       ),
                                     );
                                   }),
-                                  // Add Ekub (+) button
-                                  Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      10,
-                                      4,
-                                      10,
-                                      10,
+                                  const SizedBox(height: 4),
+                                  // + Add Ekub button
+                                  OutlinedButton.icon(
+                                    onPressed: () => setState(() {
+                                      _selectedEkubs.add(null);
+                                    }),
+                                    icon: const Icon(
+                                      Icons.add_circle_outline,
+                                      size: 18,
                                     ),
-                                    child: OutlinedButton.icon(
-                                      onPressed: () => setState(() {
-                                        _multiEkubRows.add({
-                                          'ekub_name': null,
-                                          'staff_rows': <String?>[null],
-                                        });
-                                      }),
-                                      icon: const Icon(
-                                        Icons.add_circle_outline,
-                                        size: 16,
+                                    label: const Text('+ Add Ekub'),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: AppTheme.primary,
+                                      side: const BorderSide(
+                                        color: AppTheme.primary,
                                       ),
-                                      label: const Text('Add Ekub (+)'),
-                                      style: OutlinedButton.styleFrom(
-                                        foregroundColor: AppTheme.primary,
-                                        side: const BorderSide(
-                                          color: AppTheme.primary,
-                                        ),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 12,
-                                          vertical: 8,
-                                        ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 8,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            _sectionLabel(theme, 'Staff Assignment *'),
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF0F4FF),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: AppTheme.primary.withAlpha(60),
+                                ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  // Staff rows
+                                  ..._ekubStaffSelections.asMap().entries.map((
+                                    entry,
+                                  ) {
+                                    final idx = entry.key;
+                                    final selectedStaff = entry.value;
+                                    return Padding(
+                                      padding: const EdgeInsets.only(bottom: 8),
+                                      child: Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.end,
+                                        children: [
+                                          Expanded(
+                                            flex: 4,
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                if (idx == 0)
+                                                  Text(
+                                                    'Staff',
+                                                    style: theme
+                                                        .textTheme
+                                                        .labelMedium
+                                                        ?.copyWith(
+                                                          fontWeight:
+                                                              FontWeight.w700,
+                                                          color: const Color(
+                                                            0xFF0A1628,
+                                                          ),
+                                                        ),
+                                                  ),
+                                                if (idx == 0)
+                                                  const SizedBox(height: 6),
+                                                Container(
+                                                  decoration: BoxDecoration(
+                                                    color: Colors.white,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          10,
+                                                        ),
+                                                    border: Border.all(
+                                                      color:
+                                                          Colors.grey.shade300,
+                                                    ),
+                                                  ),
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 10,
+                                                      ),
+                                                  child: DropdownButtonHideUnderline(
+                                                    child: DropdownButton<String>(
+                                                      value: selectedStaff,
+                                                      hint: const Text(
+                                                        'Select Staff',
+                                                        style: TextStyle(
+                                                          fontSize: 13,
+                                                        ),
+                                                      ),
+                                                      isExpanded: true,
+                                                      items: _allStaff.map((s) {
+                                                        return DropdownMenuItem<
+                                                          String
+                                                        >(
+                                                          value: s.username,
+                                                          child: Text(
+                                                            s.fullName,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                            style:
+                                                                const TextStyle(
+                                                                  fontSize: 13,
+                                                                ),
+                                                          ),
+                                                        );
+                                                      }).toList(),
+                                                      onChanged: (v) => setState(
+                                                        () {
+                                                          _ekubStaffSelections[idx] =
+                                                              v;
+                                                        },
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          if (idx > 0)
+                                            IconButton(
+                                              onPressed: () => setState(() {
+                                                _ekubStaffSelections.removeAt(
+                                                  idx,
+                                                );
+                                              }),
+                                              icon: const Icon(
+                                                Icons.remove_circle_outline,
+                                                color: Colors.red,
+                                                size: 22,
+                                              ),
+                                              padding: EdgeInsets.zero,
+                                              constraints: const BoxConstraints(
+                                                minWidth: 32,
+                                                minHeight: 32,
+                                              ),
+                                            )
+                                          else
+                                            const SizedBox(width: 32),
+                                        ],
+                                      ),
+                                    );
+                                  }),
+                                  const SizedBox(height: 4),
+                                  OutlinedButton.icon(
+                                    onPressed: () => setState(() {
+                                      _ekubStaffSelections.add(null);
+                                    }),
+                                    icon: const Icon(
+                                      Icons.add_circle_outline,
+                                      size: 18,
+                                    ),
+                                    label: const Text('Add Staff (+)'),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: AppTheme.primary,
+                                      side: const BorderSide(
+                                        color: AppTheme.primary,
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 8,
                                       ),
                                     ),
                                   ),
@@ -2294,690 +2185,6 @@ class _CreateTaskSheetState extends State<_CreateTaskSheet> {
                         ],
                       ),
                     ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _sectionLabel(ThemeData theme, String label) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Text(
-        label,
-        style: theme.textTheme.labelLarge?.copyWith(
-          color: AppTheme.textPrimary,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    );
-  }
-
-  InputDecoration _inputDec(String hint) {
-    return InputDecoration(
-      hintText: hint,
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
-        borderSide: BorderSide(color: Colors.grey.shade300),
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
-        borderSide: BorderSide(color: Colors.grey.shade300),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(color: AppTheme.primary, width: 2),
-      ),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-    );
-  }
-}
-
-// ─── EDIT TASK SHEET ─────────────────────────────────────────────────────────
-
-class _EditTaskSheet extends StatefulWidget {
-  final Map<String, dynamic> task;
-  final List<Map<String, dynamic>> assignments;
-  final VoidCallback onUpdated;
-
-  const _EditTaskSheet({
-    required this.task,
-    required this.assignments,
-    required this.onUpdated,
-  });
-
-  @override
-  State<_EditTaskSheet> createState() => _EditTaskSheetState();
-}
-
-class _EditTaskSheetState extends State<_EditTaskSheet>
-    with SingleTickerProviderStateMixin {
-  late TabController _tabController;
-  final _titleCtrl = TextEditingController();
-  final _descCtrl = TextEditingController();
-  final _remarksCtrl = TextEditingController();
-
-  String _taskType = 'Agent Activation';
-  String _priority = 'Normal';
-  late DateTime _startDt;
-  late DateTime _dueDt;
-  List<StaffUser> _allStaff = [];
-  final Set<String> _selectedUsernames = {};
-  bool _isLoading = false;
-  bool _isSaving = false;
-
-  List<Map<String, dynamic>> _amendmentHistory = [];
-  bool _isLoadingHistory = false;
-
-  static const List<String> _taskTypes = [
-    'Agent Activation',
-    'POS Activation',
-    'School Activation',
-    'Other Bank Exchange Searching',
-    'Ekub',
-    'Cash Collecting',
-    'Other Operations',
-  ];
-
-  static const List<String> _priorities = ['Normal', 'Important', 'Urgent'];
-
-  @override
-  void initState() {
-    super.initState();
-    _tabController = TabController(length: 2, vsync: this);
-    final task = widget.task;
-    _titleCtrl.text = task['title']?.toString() ?? '';
-    _descCtrl.text = task['description']?.toString() ?? '';
-    _remarksCtrl.text = task['remarks']?.toString() ?? '';
-
-    // Ensure task type is valid — fall back to first item if not in list
-    final rawType = task['task_type']?.toString() ?? '';
-    _taskType = _taskTypes.contains(rawType) ? rawType : _taskTypes.first;
-
-    // Ensure priority is valid
-    final rawPriority = task['priority']?.toString() ?? '';
-    _priority = _priorities.contains(rawPriority) ? rawPriority : 'Normal';
-
-    try {
-      _startDt = DateTime.parse(task['start_datetime']?.toString() ?? '');
-    } catch (_) {
-      _startDt = DateTime.now();
-    }
-    try {
-      _dueDt = DateTime.parse(task['due_datetime']?.toString() ?? '');
-    } catch (_) {
-      _dueDt = DateTime.now().add(const Duration(hours: 24));
-    }
-    for (final a in widget.assignments) {
-      final u = a['employee_username']?.toString() ?? '';
-      if (u.isNotEmpty) _selectedUsernames.add(u);
-    }
-    _loadData();
-    _loadHistory();
-  }
-
-  @override
-  void dispose() {
-    _tabController.dispose();
-    _titleCtrl.dispose();
-    _descCtrl.dispose();
-    _remarksCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _loadData() async {
-    setState(() => _isLoading = true);
-    try {
-      final staff = await SupabaseService.instance.getActiveStaffList();
-      if (mounted) setState(() => _allStaff = staff);
-    } catch (_) {}
-    if (mounted) setState(() => _isLoading = false);
-  }
-
-  Future<void> _loadHistory() async {
-    setState(() => _isLoadingHistory = true);
-    try {
-      final history = await SupabaseService.instance.getTaskAmendments(
-        widget.task['id']?.toString() ?? '',
-      );
-      if (mounted) setState(() => _amendmentHistory = history);
-    } catch (_) {}
-    if (mounted) setState(() => _isLoadingHistory = false);
-  }
-
-  Future<void> _pickDateTime(bool isStart) async {
-    final now = DateTime.now();
-    final date = await showDatePicker(
-      context: context,
-      initialDate: isStart ? _startDt : _dueDt,
-      firstDate: now.subtract(const Duration(days: 365)),
-      lastDate: now.add(const Duration(days: 365)),
-    );
-    if (date == null || !mounted) return;
-    final time = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay.fromDateTime(isStart ? _startDt : _dueDt),
-    );
-    if (time == null || !mounted) return;
-    final dt = DateTime(
-      date.year,
-      date.month,
-      date.day,
-      time.hour,
-      time.minute,
-    );
-    setState(() {
-      if (isStart) {
-        _startDt = dt;
-      } else {
-        _dueDt = dt;
-      }
-    });
-  }
-
-  Future<void> _saveAmendment() async {
-    if (_titleCtrl.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a task title')),
-      );
-      return;
-    }
-    if (_selectedUsernames.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select at least one employee')),
-      );
-      return;
-    }
-    setState(() => _isSaving = true);
-    try {
-      final taskId = widget.task['id']?.toString() ?? '';
-      final oldValues = {
-        'title': widget.task['title']?.toString() ?? '',
-        'task_type': widget.task['task_type']?.toString() ?? '',
-        'priority': widget.task['priority']?.toString() ?? '',
-        'due_datetime': widget.task['due_datetime']?.toString() ?? '',
-        'description': widget.task['description']?.toString() ?? '',
-      };
-      final updates = {
-        'title': _titleCtrl.text.trim(),
-        'task_type': _taskType,
-        'priority': _priority,
-        'start_datetime': _startDt.toIso8601String(),
-        'due_datetime': _dueDt.toIso8601String(),
-        'description': _descCtrl.text.trim(),
-        'remarks': _remarksCtrl.text.trim(),
-      };
-      final success = await SupabaseService.instance.amendTask(
-        taskId: taskId,
-        updates: updates,
-        oldValues: oldValues,
-        notes: 'Amended by manager',
-      );
-      if (mounted) {
-        if (success) {
-          Navigator.pop(context);
-          widget.onUpdated();
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: const Text('Task amended successfully'),
-              backgroundColor: AppTheme.success,
-              behavior: SnackBarBehavior.floating,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-          );
-        } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: const Text(
-                'Unable to complete this action. Please try again or contact the administrator.',
-              ),
-              backgroundColor: Colors.red,
-              behavior: SnackBarBehavior.floating,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-          );
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text(
-              'Unable to complete this action. Please try again or contact the administrator.',
-            ),
-            backgroundColor: Colors.red,
-            behavior: SnackBarBehavior.floating,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isSaving = false);
-    }
-  }
-
-  String _fmtDt(DateTime dt) {
-    const months = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
-    final h = dt.hour > 12 ? dt.hour - 12 : (dt.hour == 0 ? 12 : dt.hour);
-    final ampm = dt.hour >= 12 ? 'PM' : 'AM';
-    final m = dt.minute.toString().padLeft(2, '0');
-    return '${dt.day} ${months[dt.month - 1]} ${dt.year}, $h:$m $ampm';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return DraggableScrollableSheet(
-      initialChildSize: 0.92,
-      maxChildSize: 0.97,
-      minChildSize: 0.5,
-      builder: (_, controller) => Container(
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-        ),
-        child: Column(
-          children: [
-            Container(
-              margin: const EdgeInsets.only(top: 10, bottom: 4),
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: Colors.grey.shade300,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Edit / Amend Task',
-                      style: theme.textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close_rounded),
-                  ),
-                ],
-              ),
-            ),
-            TabBar(
-              controller: _tabController,
-              labelColor: AppTheme.primary,
-              unselectedLabelColor: AppTheme.textSecondary,
-              indicatorColor: AppTheme.primary,
-              tabs: const [
-                Tab(text: 'Edit Task'),
-                Tab(text: 'Amendment History'),
-              ],
-            ),
-            const Divider(height: 1),
-            Expanded(
-              child: TabBarView(
-                controller: _tabController,
-                children: [
-                  _isLoading
-                      ? const Center(
-                          child: CircularProgressIndicator(
-                            color: AppTheme.primary,
-                          ),
-                        )
-                      : ListView(
-                          controller: controller,
-                          padding: const EdgeInsets.all(16),
-                          children: [
-                            _sectionLabel(theme, 'Task Title *'),
-                            TextFormField(
-                              controller: _titleCtrl,
-                              decoration: _inputDec('Enter task title'),
-                            ),
-                            const SizedBox(height: 14),
-                            _sectionLabel(theme, 'Task Type'),
-                            DropdownButtonFormField<String>(
-                              initialValue: _taskType,
-                              decoration: _inputDec('Select task type'),
-                              items: _taskTypes
-                                  .map(
-                                    (t) => DropdownMenuItem(
-                                      value: t,
-                                      child: Text(t),
-                                    ),
-                                  )
-                                  .toList(),
-                              onChanged: (v) =>
-                                  setState(() => _taskType = v ?? _taskType),
-                            ),
-                            const SizedBox(height: 14),
-                            _sectionLabel(theme, 'Priority'),
-                            DropdownButtonFormField<String>(
-                              initialValue: _priority,
-                              decoration: _inputDec('Select priority'),
-                              items: _priorities
-                                  .map(
-                                    (p) => DropdownMenuItem(
-                                      value: p,
-                                      child: Text(p),
-                                    ),
-                                  )
-                                  .toList(),
-                              onChanged: (v) =>
-                                  setState(() => _priority = v ?? _priority),
-                            ),
-                            const SizedBox(height: 14),
-                            _sectionLabel(theme, 'Start Date & Time'),
-                            InkWell(
-                              onTap: () => _pickDateTime(true),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 14,
-                                ),
-                                decoration: BoxDecoration(
-                                  border: Border.all(
-                                    color: Colors.grey.shade300,
-                                  ),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Row(
-                                  children: [
-                                    const Icon(
-                                      Icons.calendar_today_rounded,
-                                      size: 18,
-                                      color: AppTheme.primary,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      _fmtDt(_startDt),
-                                      style: theme.textTheme.bodyMedium,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-                            _sectionLabel(theme, 'Due Date & Time *'),
-                            InkWell(
-                              onTap: () => _pickDateTime(false),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 14,
-                                ),
-                                decoration: BoxDecoration(
-                                  border: Border.all(
-                                    color: Colors.grey.shade300,
-                                  ),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Row(
-                                  children: [
-                                    const Icon(
-                                      Icons.alarm_rounded,
-                                      size: 18,
-                                      color: Colors.red,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      _fmtDt(_dueDt),
-                                      style: theme.textTheme.bodyMedium,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-                            _sectionLabel(theme, 'Description'),
-                            TextFormField(
-                              controller: _descCtrl,
-                              maxLines: 3,
-                              decoration: _inputDec('Enter task description'),
-                            ),
-                            const SizedBox(height: 14),
-                            _sectionLabel(theme, 'Remarks'),
-                            TextFormField(
-                              controller: _remarksCtrl,
-                              maxLines: 2,
-                              decoration: _inputDec('Enter remarks'),
-                            ),
-                            const SizedBox(height: 14),
-                            _sectionLabel(theme, 'Assigned Staff'),
-                            Container(
-                              decoration: BoxDecoration(
-                                border: Border.all(color: Colors.grey.shade300),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Column(
-                                children: _allStaff.map((staff) {
-                                  final selected = _selectedUsernames.contains(
-                                    staff.username,
-                                  );
-                                  return CheckboxListTile(
-                                    value: selected,
-                                    onChanged: (v) => setState(() {
-                                      if (v == true) {
-                                        _selectedUsernames.add(staff.username);
-                                      } else {
-                                        _selectedUsernames.remove(
-                                          staff.username,
-                                        );
-                                      }
-                                    }),
-                                    title: Text(
-                                      staff.fullName,
-                                      style: theme.textTheme.bodyMedium
-                                          ?.copyWith(
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                    ),
-                                    subtitle: Text(
-                                      '${staff.username} · ${staff.team}',
-                                      style: theme.textTheme.bodySmall
-                                          ?.copyWith(
-                                            color: AppTheme.textSecondary,
-                                          ),
-                                    ),
-                                    activeColor: AppTheme.primary,
-                                    dense: true,
-                                  );
-                                }).toList(),
-                              ),
-                            ),
-                            const SizedBox(height: 20),
-                            SizedBox(
-                              width: double.infinity,
-                              child: ElevatedButton.icon(
-                                onPressed: _isSaving ? null : _saveAmendment,
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: AppTheme.primary,
-                                  foregroundColor: Colors.white,
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 16,
-                                  ),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                ),
-                                icon: _isSaving
-                                    ? const SizedBox(
-                                        width: 18,
-                                        height: 18,
-                                        child: CircularProgressIndicator(
-                                          color: Colors.white,
-                                          strokeWidth: 2,
-                                        ),
-                                      )
-                                    : const Icon(Icons.save_rounded),
-                                label: Text(
-                                  _isSaving ? 'Saving...' : 'Save Amendment',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 15,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 20),
-                          ],
-                        ),
-                  // Amendment History Tab
-                  _isLoadingHistory
-                      ? const Center(
-                          child: CircularProgressIndicator(
-                            color: AppTheme.primary,
-                          ),
-                        )
-                      : _amendmentHistory.isEmpty
-                      ? Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.history_rounded,
-                                size: 48,
-                                color: AppTheme.textSecondary.withAlpha(80),
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                'No amendment history',
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: AppTheme.textSecondary,
-                                ),
-                              ),
-                            ],
-                          ),
-                        )
-                      : ListView.builder(
-                          padding: const EdgeInsets.all(16),
-                          itemCount: _amendmentHistory.length,
-                          itemBuilder: (_, i) {
-                            final h = _amendmentHistory[i];
-                            final amendDate =
-                                h['amendment_date']?.toString() ?? '';
-                            String fmtDate = amendDate;
-                            try {
-                              final dt = DateTime.parse(amendDate).toLocal();
-                              fmtDate =
-                                  '${dt.day}/${dt.month}/${dt.year} ${dt.hour}:${dt.minute.toString().padLeft(2, '0')}';
-                            } catch (_) {}
-                            return Card(
-                              margin: const EdgeInsets.only(bottom: 8),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.all(12),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        const Icon(
-                                          Icons.edit_note_rounded,
-                                          size: 16,
-                                          color: AppTheme.primary,
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Expanded(
-                                          child: Text(
-                                            'Amended by ${h['amended_by_name'] ?? h['amended_by'] ?? ''}',
-                                            style: theme.textTheme.bodySmall
-                                                ?.copyWith(
-                                                  fontWeight: FontWeight.w700,
-                                                ),
-                                          ),
-                                        ),
-                                        Text(
-                                          fmtDate,
-                                          style: theme.textTheme.bodySmall
-                                              ?.copyWith(
-                                                color: AppTheme.textSecondary,
-                                                fontSize: 10,
-                                              ),
-                                        ),
-                                      ],
-                                    ),
-                                    if ((h['field_changed'] ?? '')
-                                        .isNotEmpty) ...[
-                                      const SizedBox(height: 6),
-                                      Row(
-                                        children: [
-                                          Text(
-                                            'Field: ',
-                                            style: theme.textTheme.bodySmall
-                                                ?.copyWith(
-                                                  color: AppTheme.textSecondary,
-                                                ),
-                                          ),
-                                          Text(
-                                            h['field_changed'] ?? '',
-                                            style: theme.textTheme.bodySmall
-                                                ?.copyWith(
-                                                  fontWeight: FontWeight.w600,
-                                                ),
-                                          ),
-                                        ],
-                                      ),
-                                      if ((h['old_value'] ?? '').isNotEmpty)
-                                        Text(
-                                          'Before: ${h['old_value']}',
-                                          style: theme.textTheme.bodySmall
-                                              ?.copyWith(
-                                                color: Colors.red.shade700,
-                                              ),
-                                        ),
-                                      if ((h['new_value'] ?? '').isNotEmpty)
-                                        Text(
-                                          'After: ${h['new_value']}',
-                                          style: theme.textTheme.bodySmall
-                                              ?.copyWith(
-                                                color: AppTheme.success,
-                                              ),
-                                        ),
-                                    ],
-                                    if ((h['notes'] ?? '').isNotEmpty) ...[
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        h['notes'] ?? '',
-                                        style: theme.textTheme.bodySmall
-                                            ?.copyWith(
-                                              color: AppTheme.textSecondary,
-                                              fontStyle: FontStyle.italic,
-                                            ),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                ],
-              ),
             ),
           ],
         ),

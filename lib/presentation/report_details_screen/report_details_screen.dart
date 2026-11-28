@@ -165,7 +165,9 @@ class _ReportDetailsScreenState extends State<ReportDetailsScreen>
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isManager = SupabaseService.instance.currentUser?.isManager ?? false;
+    final isManager =
+        (SupabaseService.instance.currentUser?.isManager ?? false) ||
+        (SupabaseService.instance.currentUser?.isSuperAdmin ?? false);
 
     if (!isManager) {
       return Scaffold(
@@ -606,7 +608,8 @@ class _ReportDetailsScreenState extends State<ReportDetailsScreen>
           fontSize: 12,
         ),
         overflow: TextOverflow.ellipsis,
-        maxLines: 2,
+        maxLines: 1,
+        softWrap: false,
       ),
     );
   }

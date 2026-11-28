@@ -1,5 +1,5 @@
 package com.flutter_template.app
 
-// This file intentionally left empty.
-// The active MainActivity is in com.example.negelebranch package.
-// No class definitions here — avoids duplicate class conflicts during APK packaging.
+import io.flutter.embedding.android.FlutterActivity
+
+class MainActivity : FlutterActivity()

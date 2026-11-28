@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../theme/app_theme.dart';
 import '../../services/supabase_service.dart';
+import '../../services/alert_service.dart';
 
 class NotificationSettingsScreen extends StatefulWidget {
   const NotificationSettingsScreen({super.key});
@@ -21,10 +22,27 @@ class _NotificationSettingsScreenState
   TimeOfDay _reminderTime = const TimeOfDay(hour: 19, minute: 30);
   final _messageController = TextEditingController();
 
+  bool _soundAlerts = true;
+  bool _speechAlerts = false;
+  bool _deviceNotifications = true;
+
+  bool _kpiAlerts = true;
+  bool _approvalReminders = true;
+  bool _ekubUpdates = true;
+  bool _quietEnabled = false;
+  TimeOfDay _quietStart = const TimeOfDay(hour: 22, minute: 0);
+  TimeOfDay _quietEnd = const TimeOfDay(hour: 6, minute: 0);
+  int _maxPerHour = 0;
+  int _maxPerDay = 0;
+
+  static const List<int> _hourLimitOptions = [0, 1, 2, 3, 5, 10];
+  static const List<int> _dayLimitOptions = [0, 3, 5, 10, 20, 50];
+
   @override
   void initState() {
     super.initState();
     _loadSettings();
+    _loadAlertPrefs();
   }
 
   @override
@@ -60,6 +78,372 @@ class _NotificationSettingsScreenState
         setState(() => _isLoading = false);
       }
     }
+  }
+
+  Future<void> _loadAlertPrefs() async {
+    await AlertService.instance.load();
+    if (!mounted) return;
+    final a = AlertService.instance;
+    setState(() {
+      _soundAlerts = a.soundEnabled;
+      _speechAlerts = a.speechEnabled;
+      _deviceNotifications = a.notificationEnabled;
+      _kpiAlerts = a.kpiAlertsEnabled;
+      _approvalReminders = a.approvalRemindersEnabled;
+      _ekubUpdates = a.ekubUpdatesEnabled;
+      _quietEnabled = a.quietHoursEnabled;
+      _quietStart = TimeOfDay(
+        hour: a.quietStartMinutes ~/ 60,
+        minute: a.quietStartMinutes % 60,
+      );
+      _quietEnd = TimeOfDay(
+        hour: a.quietEndMinutes ~/ 60,
+        minute: a.quietEndMinutes % 60,
+      );
+      _maxPerHour = _hourLimitOptions.contains(a.maxPerHour) ? a.maxPerHour : 0;
+      _maxPerDay = _dayLimitOptions.contains(a.maxPerDay) ? a.maxPerDay : 0;
+    });
+  }
+
+  Future<void> _pickQuietTime({required bool isStart}) async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: isStart ? _quietStart : _quietEnd,
+      builder: (context, child) => Theme(
+        data: Theme.of(context).copyWith(
+          colorScheme: const ColorScheme.light(primary: AppTheme.primary),
+        ),
+        child: child!,
+      ),
+    );
+    if (picked == null) return;
+    setState(() {
+      if (isStart) {
+        _quietStart = picked;
+      } else {
+        _quietEnd = picked;
+      }
+    });
+    final minutes = picked.hour * 60 + picked.minute;
+    AlertService.instance.setQuietHours(
+      startMinutes: isStart ? minutes : null,
+      endMinutes: isStart ? null : minutes,
+    );
+  }
+
+  Widget _quietTimeButton({
+    required String label,
+    required TimeOfDay time,
+    required bool isStart,
+  }) {
+    return Expanded(
+      child: InkWell(
+        onTap: _quietEnabled ? () => _pickQuietTime(isStart: isStart) : null,
+        borderRadius: BorderRadius.circular(8),
+        child: Opacity(
+          opacity: _quietEnabled ? 1 : 0.5,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppTheme.primary.withAlpha(15),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppTheme.primary.withAlpha(60)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: GoogleFonts.inter(
+                    fontSize: 11,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  time.format(context),
+                  style: GoogleFonts.inter(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.primary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _limitDropdown({
+    required String label,
+    required int value,
+    required List<int> options,
+    required ValueChanged<int> onChanged,
+  }) {
+    return Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: GoogleFonts.inter(
+              fontSize: 12,
+              color: AppTheme.textSecondary,
+            ),
+          ),
+          const SizedBox(height: 4),
+          DropdownButtonFormField<int>(
+            initialValue: value,
+            isExpanded: true,
+            decoration: InputDecoration(
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 10,
+              ),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ),
+            items: options
+                .map(
+                  (o) => DropdownMenuItem<int>(
+                    value: o,
+                    child: Text(
+                      o == 0 ? 'Unlimited' : '$o max',
+                      style: GoogleFonts.inter(fontSize: 13),
+                    ),
+                  ),
+                )
+                .toList(),
+            onChanged: (v) {
+              if (v != null) onChanged(v);
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _sectionLabel(String text) {
+    return Text(
+      text,
+      style: GoogleFonts.inter(
+        fontWeight: FontWeight.w700,
+        fontSize: 12,
+        letterSpacing: 0.4,
+        color: AppTheme.textSecondary,
+      ),
+    );
+  }
+
+  Future<void> _testAlert() async {
+    final message = _messageController.text.trim().isNotEmpty
+        ? _messageController.text.trim()
+        : 'This is a test reminder.';
+    await AlertService.instance.alert(
+      title: 'Reminder',
+      message: message,
+      force: true,
+    );
+  }
+
+  Widget _alertSwitchRow({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return Row(
+      children: [
+        Icon(icon, color: AppTheme.primary, size: 22),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: GoogleFonts.inter(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14,
+                  color: AppTheme.textPrimary,
+                ),
+              ),
+              Text(
+                subtitle,
+                style: GoogleFonts.inter(
+                  fontSize: 12,
+                  color: AppTheme.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        Switch(
+          value: value,
+          onChanged: onChanged,
+          activeThumbColor: AppTheme.primary,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAlertPreferencesCard() {
+    return _buildCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Alert Preferences (this device)',
+            style: GoogleFonts.inter(
+              fontWeight: FontWeight.w700,
+              fontSize: 14,
+              color: AppTheme.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 12),
+          _alertSwitchRow(
+            icon: Icons.volume_up_rounded,
+            title: 'Sound alerts',
+            subtitle: 'Play a chime when a task or reminder triggers',
+            value: _soundAlerts,
+            onChanged: (v) {
+              setState(() => _soundAlerts = v);
+              AlertService.instance.setSoundEnabled(v);
+            },
+          ),
+          const Divider(height: 20),
+          _alertSwitchRow(
+            icon: Icons.record_voice_over_rounded,
+            title: 'Read alerts aloud',
+            subtitle: AlertService.instance.speechSupported
+                ? 'Speak important alerts using text-to-speech'
+                : 'Text-to-speech is available in the browser version',
+            value: _speechAlerts,
+            onChanged: (v) {
+              setState(() => _speechAlerts = v);
+              AlertService.instance.setSpeechEnabled(v);
+            },
+          ),
+          const Divider(height: 20),
+          _alertSwitchRow(
+            icon: Icons.notifications_active_rounded,
+            title: 'Device / browser notifications',
+            subtitle: 'Show push-style alerts for reminders',
+            value: _deviceNotifications,
+            onChanged: (v) {
+              setState(() => _deviceNotifications = v);
+              AlertService.instance.setNotificationEnabled(v);
+            },
+          ),
+          const Divider(height: 28),
+          _sectionLabel('ALERT TYPES'),
+          const SizedBox(height: 12),
+          _alertSwitchRow(
+            icon: Icons.insights_rounded,
+            title: 'KPI alerts',
+            subtitle: 'Targets, performance and KPI updates',
+            value: _kpiAlerts,
+            onChanged: (v) {
+              setState(() => _kpiAlerts = v);
+              AlertService.instance.setEventEnabled(AlertEventType.kpi, v);
+            },
+          ),
+          const Divider(height: 20),
+          _alertSwitchRow(
+            icon: Icons.fact_check_rounded,
+            title: 'Approval reminders',
+            subtitle: 'Pending tasks and approvals awaiting action',
+            value: _approvalReminders,
+            onChanged: (v) {
+              setState(() => _approvalReminders = v);
+              AlertService.instance.setEventEnabled(AlertEventType.approval, v);
+            },
+          ),
+          const Divider(height: 20),
+          _alertSwitchRow(
+            icon: Icons.groups_rounded,
+            title: 'Ekub updates',
+            subtitle: 'Ekub collections and contribution changes',
+            value: _ekubUpdates,
+            onChanged: (v) {
+              setState(() => _ekubUpdates = v);
+              AlertService.instance.setEventEnabled(AlertEventType.ekub, v);
+            },
+          ),
+          const Divider(height: 28),
+          _sectionLabel('QUIET HOURS'),
+          const SizedBox(height: 12),
+          _alertSwitchRow(
+            icon: Icons.bedtime_rounded,
+            title: 'Enable quiet hours',
+            subtitle: 'Silence sound, voice and notifications in this window',
+            value: _quietEnabled,
+            onChanged: (v) {
+              setState(() => _quietEnabled = v);
+              AlertService.instance.setQuietHoursEnabled(v);
+            },
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              _quietTimeButton(label: 'From', time: _quietStart, isStart: true),
+              const SizedBox(width: 10),
+              _quietTimeButton(label: 'To', time: _quietEnd, isStart: false),
+            ],
+          ),
+          const Divider(height: 28),
+          _sectionLabel('DELIVERY FREQUENCY LIMITS'),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              _limitDropdown(
+                label: 'Per hour',
+                value: _maxPerHour,
+                options: _hourLimitOptions,
+                onChanged: (v) {
+                  setState(() => _maxPerHour = v);
+                  AlertService.instance.setFrequencyLimits(perHour: v);
+                },
+              ),
+              const SizedBox(width: 10),
+              _limitDropdown(
+                label: 'Per day',
+                value: _maxPerDay,
+                options: _dayLimitOptions,
+                onChanged: (v) {
+                  setState(() => _maxPerDay = v);
+                  AlertService.instance.setFrequencyLimits(perDay: v);
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _testAlert,
+              icon: const Icon(Icons.play_circle_outline_rounded, size: 20),
+              label: Text(
+                'Test Sound, Voice & Notification',
+                style: GoogleFonts.inter(fontWeight: FontWeight.w600),
+              ),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppTheme.primary,
+                side: const BorderSide(color: AppTheme.primary),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _pickTime() async {
@@ -156,9 +540,9 @@ class _NotificationSettingsScreenState
     return Scaffold(
       backgroundColor: AppTheme.backgroundLight,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0A1628),
+        backgroundColor: AppTheme.primary,
         elevation: 1,
-        iconTheme: const IconThemeData(color: Color(0xFFFF8C00)),
+        iconTheme: const IconThemeData(color: Colors.white),
         leading: Padding(
           padding: const EdgeInsets.all(8.0),
           child: Image.asset(
@@ -477,6 +861,9 @@ class _NotificationSettingsScreenState
                         ],
                       ),
                     ),
+                    const SizedBox(height: 20),
+
+                    _buildAlertPreferencesCard(),
                     const SizedBox(height: 20),
 
                     // Save button

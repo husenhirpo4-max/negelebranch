@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../theme/app_theme.dart';
 import '../../widgets/empty_state_widget.dart';
-import '../../widgets/watermark_background.dart';
 import './widgets/notification_item_widget.dart';
 import './widgets/notifications_filter_widget.dart';
 
@@ -186,117 +185,115 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
     return Scaffold(
       backgroundColor: AppTheme.backgroundLight,
-      body: WatermarkBackground(
-        child: SafeArea(
-          child: RefreshIndicator(
-            onRefresh: () async {
-              // TODO: Replace with Supabase refresh
-              await Future.delayed(const Duration(milliseconds: 700));
-            },
-            color: AppTheme.primary,
-            child: CustomScrollView(
-              slivers: [
-                SliverAppBar(
-                  backgroundColor: const Color(0xFF0A1628),
-                  elevation: 0,
-                  scrolledUnderElevation: 2,
-                  shadowColor: AppTheme.cardShadowColor,
-                  pinned: true,
-                  title: Row(
-                    children: [
-                      Text(
-                        'Notifications',
-                        style: theme.textTheme.headlineSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.textPrimary,
+      body: SafeArea(
+        child: RefreshIndicator(
+          onRefresh: () async {
+            // TODO: Replace with Supabase refresh
+            await Future.delayed(const Duration(milliseconds: 700));
+          },
+          color: AppTheme.primary,
+          child: CustomScrollView(
+            slivers: [
+              SliverAppBar(
+                backgroundColor: const Color(0xFF0A1628),
+                elevation: 0,
+                scrolledUnderElevation: 2,
+                shadowColor: AppTheme.cardShadowColor,
+                pinned: true,
+                title: Row(
+                  children: [
+                    Text(
+                      'Notifications',
+                      style: theme.textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.textPrimary,
+                      ),
+                    ),
+                    if (_unreadCount > 0) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppTheme.error,
+                          borderRadius: BorderRadius.circular(100),
+                        ),
+                        child: Text(
+                          '$_unreadCount',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
-                      if (_unreadCount > 0) ...[
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: AppTheme.error,
-                            borderRadius: BorderRadius.circular(100),
-                          ),
-                          child: Text(
-                            '$_unreadCount',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ],
                     ],
-                  ),
-                  actions: [
-                    if (_unreadCount > 0)
-                      TextButton.icon(
-                        onPressed: _markAllAsRead,
-                        icon: const Icon(
-                          Icons.done_all_rounded,
-                          color: AppTheme.primary,
-                          size: 16,
-                        ),
-                        label: const Text(
-                          'Mark all read',
-                          style: TextStyle(
-                            color: AppTheme.primary,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
                   ],
                 ),
-                SliverToBoxAdapter(
-                  child: NotificationsFilterWidget(
-                    filters: _filters,
-                    activeFilter: _activeFilter,
-                    onFilterChanged: (f) => setState(() => _activeFilter = f),
+                actions: [
+                  if (_unreadCount > 0)
+                    TextButton.icon(
+                      onPressed: _markAllAsRead,
+                      icon: const Icon(
+                        Icons.done_all_rounded,
+                        color: AppTheme.primary,
+                        size: 16,
+                      ),
+                      label: const Text(
+                        'Mark all read',
+                        style: TextStyle(
+                          color: AppTheme.primary,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              SliverToBoxAdapter(
+                child: NotificationsFilterWidget(
+                  filters: _filters,
+                  activeFilter: _activeFilter,
+                  onFilterChanged: (f) => setState(() => _activeFilter = f),
+                ),
+              ),
+              if (filtered.isEmpty)
+                SliverFillRemaining(
+                  child: EmptyStateWidget(
+                    icon: Icons.notifications_none_rounded,
+                    title: 'No Notifications',
+                    description: _activeFilter == 'Unread'
+                        ? 'You\'re all caught up! No unread notifications.'
+                        : 'No notifications in this category yet.',
+                  ),
+                )
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.all(16),
+                  sliver: SliverList(
+                    delegate: SliverChildBuilderDelegate((context, index) {
+                      final notif = filtered[index];
+                      return TweenAnimationBuilder<double>(
+                        tween: Tween(begin: 0.0, end: 1.0),
+                        duration: Duration(milliseconds: 250 + index * 50),
+                        curve: Curves.easeOutCubic,
+                        builder: (context, value, child) => Opacity(
+                          opacity: value,
+                          child: Transform.translate(
+                            offset: Offset(0, (1 - value) * 10),
+                            child: child,
+                          ),
+                        ),
+                        child: NotificationItemWidget(
+                          notification: notif,
+                          onTap: () => _markAsRead(notif['id'] as String),
+                        ),
+                      );
+                    }, childCount: filtered.length),
                   ),
                 ),
-                if (filtered.isEmpty)
-                  SliverFillRemaining(
-                    child: EmptyStateWidget(
-                      icon: Icons.notifications_none_rounded,
-                      title: 'No Notifications',
-                      description: _activeFilter == 'Unread'
-                          ? 'You\'re all caught up! No unread notifications.'
-                          : 'No notifications in this category yet.',
-                    ),
-                  )
-                else
-                  SliverPadding(
-                    padding: const EdgeInsets.all(16),
-                    sliver: SliverList(
-                      delegate: SliverChildBuilderDelegate((context, index) {
-                        final notif = filtered[index];
-                        return TweenAnimationBuilder<double>(
-                          tween: Tween(begin: 0.0, end: 1.0),
-                          duration: Duration(milliseconds: 250 + index * 50),
-                          curve: Curves.easeOutCubic,
-                          builder: (context, value, child) => Opacity(
-                            opacity: value,
-                            child: Transform.translate(
-                              offset: Offset(0, (1 - value) * 10),
-                              child: child,
-                            ),
-                          ),
-                          child: NotificationItemWidget(
-                            notification: notif,
-                            onTap: () => _markAsRead(notif['id'] as String),
-                          ),
-                        );
-                      }, childCount: filtered.length),
-                    ),
-                  ),
-              ],
-            ),
+            ],
           ),
         ),
       ),

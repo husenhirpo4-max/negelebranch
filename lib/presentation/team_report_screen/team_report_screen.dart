@@ -9,7 +9,6 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../theme/app_theme.dart';
 import '../../services/supabase_service.dart';
-import '../../widgets/watermark_background.dart';
 
 // Web-only import
 import 'team_report_export_web.dart'
@@ -59,6 +58,68 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
     _realtimeChannel = SupabaseService.instance.subscribeToAllChanges(
       _loadData,
     );
+  }
+
+  Future<void> _showDirectorBranchSelector(BuildContext context) async {
+    // Load authorized branches for this user (area manager = assigned only, director = all)
+    final authorizedBranches = await SupabaseService.instance
+        .getBranchSelectorOptions();
+    final branches = ['All Branches', ...authorizedBranches];
+    final currentBranch = SupabaseService.instance.directorSelectedBranch;
+    final currentLabel = currentBranch ?? 'All Branches';
+
+    if (!mounted) return;
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            Icon(Icons.account_tree_rounded, color: AppTheme.primary, size: 22),
+            const SizedBox(width: 8),
+            Text(
+              'Select Branch',
+              style: GoogleFonts.inter(
+                fontWeight: FontWeight.w700,
+                fontSize: 16,
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: branches.map((b) {
+            final isSelected = b == currentLabel;
+            return ListTile(
+              dense: true,
+              leading: Icon(
+                isSelected
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_unchecked,
+                color: isSelected ? AppTheme.primary : Colors.grey,
+                size: 20,
+              ),
+              title: Text(
+                b,
+                style: GoogleFonts.inter(
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                  fontSize: 14,
+                ),
+              ),
+              onTap: () => Navigator.pop(ctx, b),
+            );
+          }).toList(),
+        ),
+      ),
+    );
+
+    if (selected != null && mounted) {
+      SupabaseService.instance.setDirectorBranch(
+        selected == 'All Branches' ? null : selected,
+      );
+      setState(() {});
+      _loadData();
+    }
   }
 
   String get _dateKey =>
@@ -183,19 +244,14 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
         ? value.toDouble()
         : double.tryParse(value.toString()) ?? 0.0;
     if (v == 0) return '';
-    if (isAmount) {
-      final parts = v.toStringAsFixed(2).split('.');
-      final intPart = parts[0].replaceAllMapped(
-        RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
-        (m) => '${m[1]},',
-      );
-      return '$intPart.${parts[1]}';
-    } else {
-      return v.toInt().toString().replaceAllMapped(
-        RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
-        (m) => '${m[1]},',
-      );
-    }
+    // Always whole number, comma-separated, NO decimals
+    final intVal = v.toInt();
+    final abs = intVal.abs();
+    final formatted = abs.toString().replaceAllMapped(
+      RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
+      (m) => '${m[1]},',
+    );
+    return intVal < 0 ? '-$formatted' : formatted;
   }
 
   String _fmtTotal(dynamic value, {bool isAmount = false}) {
@@ -203,30 +259,25 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
     final v = (value is num)
         ? value.toDouble()
         : double.tryParse(value.toString()) ?? 0.0;
-    if (isAmount) {
-      final parts = v.toStringAsFixed(2).split('.');
-      final intPart = parts[0].replaceAllMapped(
-        RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
-        (m) => '${m[1]},',
-      );
-      return '$intPart.${parts[1]}';
-    } else {
-      return v.toInt().toString().replaceAllMapped(
-        RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
-        (m) => '${m[1]},',
-      );
-    }
+    // Always whole number, comma-separated, NO decimals
+    final intVal = v.toInt();
+    final abs = intVal.abs();
+    final formatted = abs.toString().replaceAllMapped(
+      RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
+      (m) => '${m[1]},',
+    );
+    return intVal < 0 ? '-$formatted' : formatted;
   }
 
-  // ── Column widths matching the reference template exactly ──────────────
-  static const double _nameW = 160.0;
-  static const double _teamW = 52.0;
-  static const double _depW = 72.0;
-  static const double _colW = 72.0;
-  static const double _cbaseW = 52.0;
-  static const double _actW = 56.0; // each Creation/Activation sub-col
-  static const double _posW = 38.0;
-  static const double _esW = 52.0;
+  // ── Column widths — sized for full text visibility ──────────────────────
+  static const double _nameW = 210.0; // full first+last name
+  static const double _teamW = 72.0; // "Team A" / "Team B"
+  static const double _depW = 130.0; // large deposit numbers
+  static const double _colW = 130.0; // large collection numbers
+  static const double _cbaseW = 80.0; // C/Base
+  static const double _actW = 110.0; // "Recruitment" / "Activation" full word
+  static const double _posW = 68.0; // POS
+  static const double _esW = 76.0; // E-School
 
   // Total width: name + team + dep + col + cbase + 8*act + pos + es
   double get _totalW =>
@@ -384,9 +435,12 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
         mimeType: 'image/png',
         name: '$branch Team Report.png',
       );
-      await Share.shareXFiles([
-        xFile,
-      ], text: '$branch Daily Work Done Team Report - $_displayDate');
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [xFile],
+          text: '$branch Daily Work Done Team Report - $_displayDate',
+        ),
+      );
     } catch (_) {
       if (mounted) {
         final branch = SupabaseService.instance.currentUser?.branch ?? 'Branch';
@@ -614,7 +668,7 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
   Widget _buildTitleRow() {
     return Container(
       width: _totalW,
-      padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 4),
+      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
       decoration: const BoxDecoration(
         color: Colors.white,
         border: Border(top: _thick, left: _thick, right: _thick),
@@ -622,20 +676,30 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
       child: const Text(
         'Daily Work Done Reporting Format For Team A and B Members',
         textAlign: TextAlign.center,
+        softWrap: false,
+        overflow: TextOverflow.visible,
         style: TextStyle(
           fontFamily: 'serif',
           fontWeight: FontWeight.w900,
-          fontSize: 13.0,
+          fontSize: 18.0,
           color: Colors.black,
+          height: 1.5,
         ),
       ),
     );
   }
 
   // ── HEADER SECTION (3 rows matching template) ──────────────────────────
+  // ── Header section: update A-Birr column header to standardized name ──
   Widget _buildHeaderSection() {
     final staffSize = _teamData.length.toString();
-    final branchName = SupabaseService.instance.currentUser?.branch ?? 'Branch';
+    // For director/area manager: always use the currently selected branch, never fall back to own branch
+    final user = SupabaseService.instance.currentUser;
+    final branchName = (user?.isDirector == true || user?.isAreaManager == true)
+        ? (SupabaseService.instance.directorSelectedBranch ??
+              user?.branch ??
+              'Branch')
+        : (user?.branch ?? 'Branch');
     return Column(
       children: [
         // ── Row 1: meta ──
@@ -656,114 +720,38 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
                 ),
                 _hdrCell(
                   'Branch',
-                  w: 52,
+                  w: 60,
                   bold: true,
                   border: const Border(right: _thin),
                 ),
                 _hdrCell(
                   branchName,
-                  w: _depW + _colW + _cbaseW - 52,
+                  w: _depW + _colW + _cbaseW - 60,
                   border: const Border(right: _thin),
                 ),
                 _hdrCell(
                   'Date',
-                  w: 40,
+                  w: 48,
                   bold: true,
                   border: const Border(right: _thin),
                 ),
                 _hdrCell(
                   _displayDate,
-                  w: _actW * 4 - 40,
+                  w: _actW * 4 - 48,
                   border: const Border(right: _thin),
                 ),
                 _hdrCell(
                   'Staff Size',
-                  w: 60,
+                  w: 80,
                   bold: true,
                   border: const Border(right: _thin),
                 ),
-                _hdrCell(staffSize, w: _actW * 4 + _posW + _esW - 60),
+                _hdrCell(staffSize, w: _actW * 4 + _posW + _esW - 80),
               ],
             ),
           ),
         ),
-        // ── Row 2: column group headers ──
-        Container(
-          width: _totalW,
-          decoration: BoxDecoration(
-            color: Colors.grey.shade100,
-            border: const Border(top: _thin, left: _thick, right: _thick),
-          ),
-          child: IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _hdrCell(
-                  'Staff Name',
-                  w: _nameW,
-                  bold: true,
-                  border: const Border(right: _thin),
-                ),
-                _hdrCell(
-                  'TEAM',
-                  w: _teamW,
-                  bold: true,
-                  border: const Border(right: _thin),
-                ),
-                _hdrCell(
-                  'Deposit',
-                  w: _depW,
-                  bold: true,
-                  border: const Border(right: _thin),
-                ),
-                _hdrCell(
-                  'Collection',
-                  w: _colW,
-                  bold: true,
-                  border: const Border(right: _thin),
-                ),
-                _hdrCell(
-                  'C/Base',
-                  w: _cbaseW,
-                  bold: true,
-                  border: const Border(right: _thin),
-                ),
-                _hdrCell(
-                  'Awash Birr Pro',
-                  w: _actW * 2,
-                  bold: true,
-                  border: const Border(right: _thin),
-                ),
-                _hdrCell(
-                  'Card',
-                  w: _actW * 2,
-                  bold: true,
-                  border: const Border(right: _thin),
-                ),
-                _hdrCell(
-                  'Billers',
-                  w: _actW * 2,
-                  bold: true,
-                  border: const Border(right: _thin),
-                ),
-                _hdrCell(
-                  'Agent',
-                  w: _actW * 2,
-                  bold: true,
-                  border: const Border(right: _thin),
-                ),
-                _hdrCell(
-                  'POS',
-                  w: _posW,
-                  bold: true,
-                  border: const Border(right: _thin),
-                ),
-                _hdrCell('E-School', w: _esW, bold: true),
-              ],
-            ),
-          ),
-        ),
-        // ── Row 3: sub-headers (Recruitment / Activation) ──
+        // ── Rows 2+3: column headers with vertical merge for fixed columns ──
         Container(
           width: _totalW,
           decoration: BoxDecoration(
@@ -779,89 +767,72 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _hdrCell(
-                  '',
+                // Staff Name — spans both header rows (vertically merged)
+                _hdrCellFull(
+                  'Staff Name',
                   w: _nameW,
                   border: const Border(right: _thin),
                 ),
-                _hdrCell(
-                  '',
+                // TEAM — spans both header rows
+                _hdrCellFull(
+                  'TEAM',
                   w: _teamW,
                   border: const Border(right: _thin),
                 ),
-                _hdrCell(
-                  '',
+                // Deposit — spans both header rows
+                _hdrCellFull(
+                  'Deposit',
                   w: _depW,
                   border: const Border(right: _thin),
                 ),
-                _hdrCell(
-                  '',
+                // Collection — spans both header rows
+                _hdrCellFull(
+                  'Collection',
                   w: _colW,
                   border: const Border(right: _thin),
                 ),
-                _hdrCell(
-                  '',
+                // C/Base — spans both header rows
+                _hdrCellFull(
+                  'C/Base',
                   w: _cbaseW,
                   border: const Border(right: _thin),
                 ),
-                // A-Birr sub-headers
-                _hdrCell(
-                  'Recruit.',
-                  w: _actW,
-                  sub: true,
+                // A-Birr: group header + sub-headers stacked
+                _hdrCellGrouped(
+                  'A-Birr',
+                  ['Recruitment', 'Activation'],
+                  w: _actW * 2,
                   border: const Border(right: _thin),
                 ),
-                _hdrCell(
-                  'Activat.',
-                  w: _actW,
-                  sub: true,
+                // Card: group header + sub-headers stacked
+                _hdrCellGrouped(
+                  'Card',
+                  ['Recruitment', 'Activation'],
+                  w: _actW * 2,
                   border: const Border(right: _thin),
                 ),
-                // Card sub-headers
-                _hdrCell(
-                  'Recruit.',
-                  w: _actW,
-                  sub: true,
+                // Billers: group header + sub-headers stacked
+                _hdrCellGrouped(
+                  'Billers',
+                  ['Recruitment', 'Activation'],
+                  w: _actW * 2,
                   border: const Border(right: _thin),
                 ),
-                _hdrCell(
-                  'Activat.',
-                  w: _actW,
-                  sub: true,
+                // Agent: group header + sub-headers stacked
+                _hdrCellGrouped(
+                  'Agent',
+                  ['Recruitment', 'Activation'],
+                  w: _actW * 2,
                   border: const Border(right: _thin),
                 ),
-                // Billers sub-headers
-                _hdrCell(
-                  'Recruit.',
-                  w: _actW,
-                  sub: true,
-                  border: const Border(right: _thin),
-                ),
-                _hdrCell(
-                  'Activat.',
-                  w: _actW,
-                  sub: true,
-                  border: const Border(right: _thin),
-                ),
-                // Agent sub-headers
-                _hdrCell(
-                  'Recruit.',
-                  w: _actW,
-                  sub: true,
-                  border: const Border(right: _thin),
-                ),
-                _hdrCell(
-                  'Activat.',
-                  w: _actW,
-                  sub: true,
-                  border: const Border(right: _thin),
-                ),
-                _hdrCell(
-                  '',
+                // POS — spans both header rows
+                _hdrCellFull(
+                  'POS',
                   w: _posW,
                   border: const Border(right: _thin),
                 ),
-                _hdrCell('', w: _esW),
+                // E-School — spans both header rows
+                _hdrCellFull('E-School', w: _esW),
               ],
             ),
           ),
@@ -1004,7 +975,7 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
     Map<String, double> totals, {
     required bool isBranch,
   }) {
-    final bg = isBranch ? const Color(0xFFFFCC80) : const Color(0xFFFFE0B2);
+    final bg = Colors.white;
     return Container(
       decoration: BoxDecoration(
         color: bg,
@@ -1122,17 +1093,118 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
     return Container(
       width: w,
       decoration: BoxDecoration(border: border),
-      padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       child: Text(
         text,
         textAlign: TextAlign.center,
+        softWrap: false,
+        overflow: TextOverflow.visible,
         style: TextStyle(
           fontFamily: 'serif',
           fontWeight: FontWeight.w900,
-          fontSize: sub ? 10.0 : 11.5,
+          fontSize: sub ? 14.0 : 16.0,
           color: Colors.black,
           letterSpacing: 0.1,
+          height: 1.4,
         ),
+      ),
+    );
+  }
+
+  /// Full-height header cell — vertically centered, spans both header rows.
+  Widget _hdrCellFull(String text, {required double w, Border? border}) {
+    return Container(
+      width: w,
+      decoration: BoxDecoration(border: border),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      alignment: Alignment.center,
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        softWrap: false,
+        overflow: TextOverflow.visible,
+        style: const TextStyle(
+          fontFamily: 'serif',
+          fontWeight: FontWeight.w900,
+          fontSize: 16.0,
+          color: Colors.black,
+          letterSpacing: 0.1,
+          height: 1.4,
+        ),
+      ),
+    );
+  }
+
+  /// Grouped header cell — group label on top, sub-labels below, separated by a thin border.
+  Widget _hdrCellGrouped(
+    String groupLabel,
+    List<String> subLabels, {
+    required double w,
+    Border? border,
+  }) {
+    final subW = w / subLabels.length;
+    return Container(
+      width: w,
+      decoration: BoxDecoration(border: border),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // Group label row
+          Container(
+            width: w,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            decoration: const BoxDecoration(border: Border(bottom: _thin)),
+            alignment: Alignment.center,
+            child: Text(
+              groupLabel,
+              textAlign: TextAlign.center,
+              softWrap: false,
+              overflow: TextOverflow.visible,
+              style: const TextStyle(
+                fontFamily: 'serif',
+                fontWeight: FontWeight.w900,
+                fontSize: 16.0,
+                color: Colors.black,
+                letterSpacing: 0.1,
+                height: 1.4,
+              ),
+            ),
+          ),
+          // Sub-labels row
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: subLabels.asMap().entries.map((entry) {
+                final isLast = entry.key == subLabels.length - 1;
+                return Container(
+                  width: subW,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    border: isLast ? null : const Border(right: _thin),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    entry.value,
+                    textAlign: TextAlign.center,
+                    softWrap: false,
+                    overflow: TextOverflow.visible,
+                    style: const TextStyle(
+                      fontFamily: 'serif',
+                      fontWeight: FontWeight.w900,
+                      fontSize: 14.0,
+                      color: Colors.black,
+                      letterSpacing: 0.1,
+                      height: 1.4,
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1148,18 +1220,19 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
     return Container(
       width: w,
       decoration: BoxDecoration(border: border),
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       child: Text(
         text,
         textAlign: align,
-        overflow: TextOverflow.ellipsis,
-        maxLines: 2,
+        softWrap: false,
+        overflow: TextOverflow.visible,
         style: TextStyle(
           fontFamily: 'serif',
           fontWeight: FontWeight.w900,
-          fontSize: 11.5,
+          fontSize: 16.0,
           color: isNegative ? Colors.red : Colors.black,
           letterSpacing: 0.1,
+          height: 1.4,
         ),
       ),
     );
@@ -1175,16 +1248,19 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
     return Container(
       width: w,
       decoration: BoxDecoration(border: border),
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       child: Text(
         text,
         textAlign: TextAlign.center,
+        softWrap: false,
+        overflow: TextOverflow.visible,
         style: TextStyle(
           fontFamily: 'serif',
           fontWeight: FontWeight.w900,
-          fontSize: isBranch ? 13.0 : 12.0,
+          fontSize: isBranch ? 17.0 : 16.0,
           color: isNegative ? Colors.red : Colors.black,
           letterSpacing: 0.1,
+          height: 1.4,
         ),
       ),
     );
@@ -1193,7 +1269,11 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
   // ── BUILD ──────────────────────────────────────────────────────────────
   @override
   Widget build(BuildContext context) {
-    final isManager = SupabaseService.instance.currentUser?.isManager ?? false;
+    final user = SupabaseService.instance.currentUser;
+    final isDirector = user?.isDirector ?? false;
+    final isAreaManager = user?.isAreaManager ?? false;
+    final isDirectorOrAreaManager = isDirector || isAreaManager;
+    final isManager = (user?.isManager ?? false) || isDirectorOrAreaManager;
     final ta = _calcTeamTotals(_teamA);
     final tb = _calcTeamTotals(_teamB);
     final br = _calcTeamTotals(_teamData);
@@ -1201,9 +1281,9 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
     return Scaffold(
       backgroundColor: Colors.white,
       appBar: AppBar(
-        backgroundColor: const Color(0xFF0A1628),
+        backgroundColor: AppTheme.primary,
         elevation: 1,
-        iconTheme: const IconThemeData(color: Color(0xFFFF8C00)),
+        iconTheme: const IconThemeData(color: Colors.white),
         leading: Navigator.of(context).canPop()
             ? IconButton(
                 onPressed: () => Navigator.of(context).pop(),
@@ -1220,15 +1300,34 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
                   semanticLabel: 'Awash Bank logo',
                 ),
               ),
-        title: Text(
-          'Team Report',
-          style: GoogleFonts.inter(
-            fontWeight: FontWeight.w700,
-            color: Colors.white,
-            fontSize: 17,
-          ),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              isDirectorOrAreaManager
+                  ? (SupabaseService.instance.directorSelectedBranch ??
+                        'All Branches')
+                  : 'Team Report',
+              style: GoogleFonts.inter(
+                fontWeight: FontWeight.w700,
+                color: Colors.white,
+                fontSize: 17,
+              ),
+            ),
+            if (isDirectorOrAreaManager)
+              Text(
+                'Team Report',
+                style: GoogleFonts.inter(fontSize: 11, color: Colors.white70),
+              ),
+          ],
         ),
         actions: [
+          if (isDirectorOrAreaManager)
+            IconButton(
+              onPressed: () => _showDirectorBranchSelector(context),
+              icon: const Icon(Icons.filter_list_rounded, color: Colors.white),
+              tooltip: 'Select Branch',
+            ),
           IconButton(
             onPressed: _isCapturing ? null : _takeScreenshot,
             icon: _isCapturing
@@ -1249,353 +1348,331 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
           ),
         ],
       ),
-      body: WatermarkBackground(
-        child: _isLoading
-            ? const Center(
-                child: CircularProgressIndicator(color: AppTheme.primary),
-              )
-            : _error != null
-            ? Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.error_outline_rounded,
-                      color: AppTheme.error,
-                      size: 48,
-                    ),
-                    const SizedBox(height: 12),
-                    Text(_error!),
-                    const SizedBox(height: 16),
-                    ElevatedButton(
-                      onPressed: _loadData,
-                      child: const Text('Retry'),
-                    ),
-                  ],
-                ),
-              )
-            : Column(
+      body: _isLoading
+          ? const Center(
+              child: CircularProgressIndicator(color: AppTheme.primary),
+            )
+          : _error != null
+          ? Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  // ── Action buttons ──
-                  Container(
-                    color: Colors.white,
-                    padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
-                    child: Column(
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                onPressed: _isCapturing
-                                    ? null
-                                    : _takeScreenshot,
-                                icon: const Icon(
-                                  Icons.camera_alt_outlined,
-                                  size: 14,
+                  Icon(
+                    Icons.error_outline_rounded,
+                    color: AppTheme.error,
+                    size: 48,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(_error!),
+                  const SizedBox(height: 16),
+                  ElevatedButton(
+                    onPressed: _loadData,
+                    child: const Text('Retry'),
+                  ),
+                ],
+              ),
+            )
+          : Column(
+              children: [
+                // ── Action buttons ──
+                Container(
+                  color: Colors.white,
+                  padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _isCapturing ? null : _takeScreenshot,
+                              icon: const Icon(
+                                Icons.camera_alt_outlined,
+                                size: 14,
+                              ),
+                              label: const Text(
+                                'Screenshot',
+                                style: TextStyle(fontSize: 11),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: AppTheme.primary,
+                                side: const BorderSide(color: AppTheme.primary),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 6,
                                 ),
-                                label: const Text(
-                                  'Screenshot',
-                                  style: TextStyle(fontSize: 11),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _isCapturing ? null : _exportPng,
+                              icon: const Icon(Icons.image_outlined, size: 14),
+                              label: const Text(
+                                'PNG',
+                                style: TextStyle(fontSize: 11),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.green.shade700,
+                                side: BorderSide(color: Colors.green.shade700),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 6,
                                 ),
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: AppTheme.primary,
-                                  side: const BorderSide(
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _isCapturing ? null : _exportPdf,
+                              icon: const Icon(
+                                Icons.picture_as_pdf_outlined,
+                                size: 14,
+                              ),
+                              label: const Text(
+                                'PDF',
+                                style: TextStyle(fontSize: 11),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.red.shade700,
+                                side: BorderSide(color: Colors.red.shade700),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 6,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _exportExcel,
+                              icon: const Icon(
+                                Icons.table_chart_outlined,
+                                size: 14,
+                              ),
+                              label: const Text(
+                                'Excel',
+                                style: TextStyle(fontSize: 11),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.teal.shade700,
+                                side: BorderSide(color: Colors.teal.shade700),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 6,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          SizedBox(
+                            height: 32,
+                            child: ElevatedButton.icon(
+                              onPressed: _isCapturing
+                                  ? null
+                                  : () async {
+                                      setState(() => _isCapturing = true);
+                                      final bytes = await _captureFullReport();
+                                      if (mounted) {
+                                        setState(() => _isCapturing = false);
+                                        if (bytes != null) _doShare(bytes);
+                                      }
+                                    },
+                              icon: const Icon(Icons.share_outlined, size: 14),
+                              label: const Text(
+                                'Share',
+                                style: TextStyle(fontSize: 11),
+                              ),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppTheme.primary,
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          GestureDetector(
+                            onTap: _pickDate,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                border: Border.all(color: AppTheme.primary),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.calendar_today_rounded,
                                     color: AppTheme.primary,
+                                    size: 14,
                                   ),
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 6,
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    _displayDate,
+                                    style: GoogleFonts.inter(
+                                      color: AppTheme.primary,
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 12,
+                                    ),
                                   ),
-                                ),
+                                ],
                               ),
                             ),
-                            const SizedBox(width: 4),
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                onPressed: _isCapturing ? null : _exportPng,
-                                icon: const Icon(
-                                  Icons.image_outlined,
-                                  size: 14,
-                                ),
-                                label: const Text(
-                                  'PNG',
-                                  style: TextStyle(fontSize: 11),
-                                ),
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: Colors.green.shade700,
-                                  side: BorderSide(
-                                    color: Colors.green.shade700,
-                                  ),
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 6,
-                                  ),
+                          ),
+                          if (isManager) ...[
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppTheme.primary.withAlpha(20),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: AppTheme.primary.withAlpha(60),
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: 4),
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                onPressed: _isCapturing ? null : _exportPdf,
-                                icon: const Icon(
-                                  Icons.picture_as_pdf_outlined,
-                                  size: 14,
-                                ),
-                                label: const Text(
-                                  'PDF',
-                                  style: TextStyle(fontSize: 11),
-                                ),
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: Colors.red.shade700,
-                                  side: BorderSide(color: Colors.red.shade700),
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 6,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 4),
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                onPressed: _exportExcel,
-                                icon: const Icon(
-                                  Icons.table_chart_outlined,
-                                  size: 14,
-                                ),
-                                label: const Text(
-                                  'Excel',
-                                  style: TextStyle(fontSize: 11),
-                                ),
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: Colors.teal.shade700,
-                                  side: BorderSide(color: Colors.teal.shade700),
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 6,
-                                  ),
+                              child: Text(
+                                'Manager View',
+                                style: GoogleFonts.inter(
+                                  color: AppTheme.primary,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 10,
                                 ),
                               ),
                             ),
                           ],
-                        ),
-                        const SizedBox(height: 4),
-                        Row(
-                          children: [
-                            SizedBox(
-                              height: 32,
-                              child: ElevatedButton.icon(
-                                onPressed: _isCapturing
-                                    ? null
-                                    : () async {
-                                        setState(() => _isCapturing = true);
-                                        final bytes =
-                                            await _captureFullReport();
-                                        if (mounted) {
-                                          setState(() => _isCapturing = false);
-                                          if (bytes != null) _doShare(bytes);
-                                        }
-                                      },
-                                icon: const Icon(
-                                  Icons.share_outlined,
-                                  size: 14,
-                                ),
-                                label: const Text(
-                                  'Share',
-                                  style: TextStyle(fontSize: 11),
-                                ),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: AppTheme.primary,
-                                  foregroundColor: Colors.white,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                  ),
-                                ),
+                          if (_isCapturing) ...[
+                            const SizedBox(width: 8),
+                            const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              'Preparing...',
+                              style: GoogleFonts.inter(
+                                fontSize: 10,
+                                color: AppTheme.primary,
                               ),
                             ),
-                            const SizedBox(width: 8),
-                            GestureDetector(
-                              onTap: _pickDate,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 6,
+                          ],
+                        ],
+                      ),
+                      // Staff Name filter
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Text(
+                            'Staff: ',
+                            style: GoogleFonts.inter(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                          Expanded(
+                            child: Container(
+                              height: 32,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                border: Border.all(
+                                  color: const Color(0xFFD1D5DB),
                                 ),
-                                decoration: BoxDecoration(
-                                  border: Border.all(color: AppTheme.primary),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(
-                                      Icons.calendar_today_rounded,
-                                      color: AppTheme.primary,
-                                      size: 14,
+                                borderRadius: BorderRadius.circular(6),
+                                color: Colors.white,
+                              ),
+                              child: DropdownButtonHideUnderline(
+                                child: DropdownButton<String>(
+                                  value: _selectedStaffName,
+                                  hint: Text(
+                                    'All Staff',
+                                    style: GoogleFonts.inter(
+                                      fontSize: 11,
+                                      color: Colors.black54,
                                     ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      _displayDate,
-                                      style: GoogleFonts.inter(
-                                        color: AppTheme.primary,
-                                        fontWeight: FontWeight.w600,
-                                        fontSize: 12,
+                                  ),
+                                  isExpanded: true,
+                                  style: GoogleFonts.inter(
+                                    fontSize: 11,
+                                    color: Colors.black87,
+                                  ),
+                                  items: [
+                                    const DropdownMenuItem<String>(
+                                      value: null,
+                                      child: Text('All Staff'),
+                                    ),
+                                    ..._staffNames.map(
+                                      (n) => DropdownMenuItem<String>(
+                                        value: n,
+                                        child: Text(
+                                          n,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
                                       ),
                                     ),
                                   ],
+                                  onChanged: (v) =>
+                                      setState(() => _selectedStaffName = v),
                                 ),
                               ),
                             ),
-                            if (isManager) ...[
-                              const SizedBox(width: 8),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AppTheme.primary.withAlpha(20),
-                                  borderRadius: BorderRadius.circular(6),
-                                  border: Border.all(
-                                    color: AppTheme.primary.withAlpha(60),
-                                  ),
-                                ),
-                                child: Text(
-                                  'Manager View',
-                                  style: GoogleFonts.inter(
-                                    color: AppTheme.primary,
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 10,
-                                  ),
-                                ),
-                              ),
-                            ],
-                            if (_isCapturing) ...[
-                              const SizedBox(width: 8),
-                              const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                'Preparing...',
-                                style: GoogleFonts.inter(
-                                  fontSize: 10,
-                                  color: AppTheme.primary,
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                        // Staff Name filter
-                        const SizedBox(height: 6),
-                        Row(
-                          children: [
-                            Text(
-                              'Staff: ',
-                              style: GoogleFonts.inter(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: AppTheme.textSecondary,
-                              ),
-                            ),
-                            Expanded(
-                              child: Container(
-                                height: 32,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                ),
-                                decoration: BoxDecoration(
-                                  border: Border.all(
-                                    color: const Color(0xFFD1D5DB),
-                                  ),
-                                  borderRadius: BorderRadius.circular(6),
-                                  color: Colors.white,
-                                ),
-                                child: DropdownButtonHideUnderline(
-                                  child: DropdownButton<String>(
-                                    value: _selectedStaffName,
-                                    hint: Text(
-                                      'All Staff',
-                                      style: GoogleFonts.inter(
-                                        fontSize: 11,
-                                        color: Colors.black54,
-                                      ),
-                                    ),
-                                    isExpanded: true,
-                                    style: GoogleFonts.inter(
-                                      fontSize: 11,
-                                      color: Colors.black87,
-                                    ),
-                                    items: [
-                                      const DropdownMenuItem<String>(
-                                        value: null,
-                                        child: Text('All Staff'),
-                                      ),
-                                      ..._staffNames.map(
-                                        (n) => DropdownMenuItem<String>(
-                                          value: n,
-                                          child: Text(
-                                            n,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                    onChanged: (v) =>
-                                        setState(() => _selectedStaffName = v),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            if (_selectedStaffName != null) ...[
-                              const SizedBox(width: 4),
-                              GestureDetector(
-                                onTap: () =>
-                                    setState(() => _selectedStaffName = null),
-                                child: const Icon(
-                                  Icons.clear,
-                                  size: 16,
-                                  color: Colors.grey,
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  // ── Scrollable report ──
-                  Expanded(
-                    child: SingleChildScrollView(
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Padding(
-                          padding: const EdgeInsets.all(4),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              _buildTitleRow(),
-                              Container(
-                                width: _totalW,
-                                height: 2,
-                                color: Colors.black,
-                              ),
-                              _buildHeaderSection(),
-                              _buildAllDataRows(
-                                ta,
-                                tb,
-                                br,
-                                isManager: isManager,
-                              ),
-                            ],
                           ),
+                          if (_selectedStaffName != null) ...[
+                            const SizedBox(width: 4),
+                            GestureDetector(
+                              onTap: () =>
+                                  setState(() => _selectedStaffName = null),
+                              child: const Icon(
+                                Icons.clear,
+                                size: 16,
+                                color: Colors.grey,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                // ── Scrollable report ──
+                Expanded(
+                  child: SingleChildScrollView(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _buildTitleRow(),
+                            Container(
+                              width: _totalW,
+                              height: 2,
+                              color: Colors.black,
+                            ),
+                            _buildHeaderSection(),
+                            _buildAllDataRows(ta, tb, br, isManager: isManager),
+                          ],
                         ),
                       ),
                     ),
                   ),
-                ],
-              ),
-      ),
+                ),
+              ],
+            ),
     );
   }
 }

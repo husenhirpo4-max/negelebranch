@@ -2,9 +2,6 @@ allprojects {
     repositories {
         google()
         mavenCentral()
-        maven {
-            url = uri("/opt/flutter/bin/cache/artifacts/engine/maven")
-        }
     }
 }
 
