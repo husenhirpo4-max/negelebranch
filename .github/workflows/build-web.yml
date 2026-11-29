@@ -36,6 +36,7 @@ jobs:
       - name: Enable web and install dependencies
         run: |
           flutter config --enable-web
+          flutter create . --platforms web
           flutter pub get
 
       - name: Build web release
