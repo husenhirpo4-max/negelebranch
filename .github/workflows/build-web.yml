@@ -40,7 +40,10 @@ jobs:
           flutter pub get
 
       - name: Build web release
-        run: flutter build web --release --base-href "/negelebranch/"
+        run: >
+          flutter build web --release --base-href "/negelebranch/"
+          --dart-define=SUPABASE_URL=${{ secrets.SUPABASE_URL }}
+          --dart-define=SUPABASE_ANON_KEY=${{ secrets.SUPABASE_ANON_KEY }}
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
