@@ -13290,7 +13290,7 @@ extension EmployeeMenuPermissionsExtension on SupabaseService {
     }
   }
 
-  Future> buildIndividualPlanFromUploadedDocs({
+    Future> buildIndividualPlanFromUploadedDocs({
     required Map<String, dynamic> empData,
     required String employeeBranch,
     required String normalizedPosition,
@@ -13312,7 +13312,7 @@ extension EmployeeMenuPermissionsExtension on SupabaseService {
           .eq('plan_period', planPeriod)
           .eq('is_active', true);
       final uploadedPlanRows = List>.from(
-        uploadedPlanResp as List,
+        uploadedPlanResp as List<dynamic>,
       );
       final sourcePlanRows =
           uploadedPlanRows.isNotEmpty ? uploadedPlanRows : branchPlan;
@@ -13421,65 +13421,4 @@ extension EmployeeMenuPermissionsExtension on SupabaseService {
         'rows': [],
       };
     }
-  }
-
-  String _monthToColumn(String month) {
-    switch (month.trim().toLowerCase()) {
-      case 'july':
-        return 'july_value';
-      case 'august':
-        return 'august_value';
-      case 'september':
-        return 'september_value';
-      case 'october':
-        return 'october_value';
-      case 'november':
-        return 'november_value';
-      case 'december':
-        return 'december_value';
-      case 'january':
-        return 'january_value';
-      case 'february':
-        return 'february_value';
-      case 'march':
-        return 'march_value';
-      case 'april':
-        return 'april_value';
-      case 'may':
-        return 'may_value';
-      case 'june':
-        return 'june_value';
-      default:
-        return 'july_value';
-    }
-  }
-
-  bool _isCsoPosition(String pos) {
-    final lower = pos.trim().toLowerCase();
-    return lower == 'cso' || lower.contains('customer service officer');
-  }
-
-  double _getIndicatorCsoPoolPct(String indicatorKey) {
-    switch (indicatorKey.trim().toLowerCase()) {
-      case 'deposit':
-      case 'deposit_mobilization':
-        return 25.0;
-      default:
-        return 0.0;
-    }
-  }
-
-  bool _indicatorKeyMatches(String indicatorName, String key) {
-    final nameLower = indicatorName.trim().toLowerCase();
-    final keyLower = key.trim().toLowerCase();
-    if (nameLower.isEmpty || keyLower.isEmpty) return false;
-    return nameLower == keyLower ||
-        nameLower.contains(keyLower.replaceAll('_', ' '));
-  }
-
-  bool _isCanonicalDepositName(String name) {
-    final lower = name.trim().toLowerCase();
-    return lower == 'deposit' ||
-        lower == 'deposit mobilization' ||
-        lower == 'total deposit';
   }}
