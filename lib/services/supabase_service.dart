@@ -13290,7 +13290,7 @@ extension EmployeeMenuPermissionsExtension on SupabaseService {
     }
   }
 }
-      Future> buildIndividualPlanFromUploadedDocs({
+        Future> buildIndividualPlanFromUploadedDocs({
     required Map<String, dynamic> empData,
     required String employeeBranch,
     required String normalizedPosition,
