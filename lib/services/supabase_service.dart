@@ -13289,8 +13289,8 @@ extension EmployeeMenuPermissionsExtension on SupabaseService {
       return false;
     }
   }
-
-    Future> buildIndividualPlanFromUploadedDocs({
+}
+      Future> buildIndividualPlanFromUploadedDocs({
     required Map<String, dynamic> empData,
     required String employeeBranch,
     required String normalizedPosition,
@@ -13301,7 +13301,7 @@ extension EmployeeMenuPermissionsExtension on SupabaseService {
     Map<String, double> monthlyOverrides = const {},
   }) async {
     try {
-      final isCsoPos = _isCsoPosition(normalizedPosition);
+      final isCsoPos = _isCsoposition(normalizedPosition);
       final activeCsoCount =
           isCsoPos ? await getActiveCsoCount(employeeBranch) : 0;
 
@@ -13328,10 +13328,12 @@ extension EmployeeMenuPermissionsExtension on SupabaseService {
           continue;
         }
 
-        final indicatorKey = (rule['indicator_key']?.toString() ?? '').trim();
+        final indicatorKey = (rule['indicator_key'] ?? '').toString();
         final ruleIndicatorName =
-            (rule['indicator_name']?.toString() ?? '').trim();
-        final rawPct = (rule['cascade_percentage'] as num?)?.toDouble() ?? 0.0;
+            (rule['indicator_name'] ?? '').toString().trim();
+        final rawPct =
+            ((rule['cascade_percentage'] ?? rule['percentage'] ?? 0) as num)
+                .toDouble();
         final storedOriginalCsoPct =
             (rule['original_cso_percentage'] as num?)?.toDouble();
 
@@ -13343,15 +13345,17 @@ extension EmployeeMenuPermissionsExtension on SupabaseService {
               (rawPct > 0 ? rawPct : _getIndicatorCsoPoolPct(indicatorKey));
           originalCsoPct = poolPct;
           effectivePct =
-              activeCsoCount > 0 ? (poolPct / activeCsoCount) : 0.0;
+              activeCsoCount > 0 ? (poolPct / activeCsoCount) : poolPct;
         }
 
         final matchingPlanRows = sourcePlanRows.where((bp) {
           final bpKey =
-              (bp['cascade_indicator_key']?.toString() ?? '').trim();
-          final bpName = (bp['indicator_name']?.toString() ?? '').trim();
-          final keyMatch = indicatorKey.isNotEmpty && bpKey == indicatorKey;
-          final nameMatch = _indicatorKeyMatches(bpName, indicatorKey) ||
+              (bp['cascade_indicator_key'] ?? bp['indicator_key'] ?? '')
+                  .toString();
+          final bpName = (bp['indicator_name'] ?? '').toString().trim();
+          final keyMatch = indicatorKey.isNotEmpty &&
+              _indicatorKeyMatches(indicatorKey, bpKey);
+          final nameMatch = _indicatorKeyMatches(indicatorKey, bpName) ||
               (ruleIndicatorName.isNotEmpty &&
                   bpName.toLowerCase() == ruleIndicatorName.toLowerCase());
           return keyMatch || nameMatch;
@@ -13359,49 +13363,55 @@ extension EmployeeMenuPermissionsExtension on SupabaseService {
 
         for (final planRow in matchingPlanRows) {
           final cat =
-              (planRow['indicator_category'] as String? ?? '').toLowerCase();
-          final indName = (planRow['indicator_name'] as String? ?? '');
-          if (cat == 'deposit' && !_isCanonicalDepositName(indName)) continue;
+              (planRow['indicator_category'] ?? '').toString().toLowerCase();
+          final indName = (planRow['indicator_name'] ?? '').toString().trim();
+          if (cat == 'deposit' && !_isCanonicalDepositName(indName)) {
+            continue;
+          }
 
           final rawMonthly =
-              (planRow[monthCol] as num?)?.toDouble() ?? 0.0;
+              ((planRow[monthCol] ?? planRow['monthly_target'] ?? 0) as num)
+                  .toDouble();
           final rawActual =
-              (planRow['actual_value'] as num?)?.toDouble() ?? 0.0;
+              ((planRow['actual_value'] ?? planRow['ytd_actual'] ?? 0) as num)
+                  .toDouble();
 
           final overrideKey = '$indName|$month';
           final effectiveMonthly = monthlyOverrides.containsKey(overrideKey)
               ? monthlyOverrides[overrideKey]!
               : rawMonthly;
 
+          final isAcct = _isAccountIndicatorFallback(indName);
           final normalizedMonthly =
-              applyAccountDivRule(effectiveMonthly, indName);
-          final normalizedActual = applyAccountDivRule(rawActual, indName);
+              _applyAccountDivRuleFallback(effectiveMonthly, isAcct);
+          final normalizedActual =
+              _applyAccountDivRuleFallback(rawActual, isAcct);
 
           rows.add({
             'indicator_key': indicatorKey,
             'indicator_name': indName,
             'indicator_display_name':
                 rule['indicator_display_name'] ?? indName,
-            'indicator_category': planRow['indicator_category'] ?? '',
+            'indicator_category': planRow['indicator_category'] ?? cat,
             'branch_monthly_target': normalizedMonthly,
             'branch_actual': normalizedActual,
             'cascade_percentage': effectivePct,
             'original_cso_percentage': originalCsoPct,
             'cso_count_at_calculation': isCsoPos ? activeCsoCount : null,
-            'individual_target': normalizedMonthly * effectivePct / 100.0,
-            'individual_actual': normalizedActual * effectivePct / 100.0,
+            'individual_target': normalizedMonthly * effectivePct,
+            'individual_actual': normalizedActual * effectivePct,
             'is_percentage': planRow['is_percentage'] ?? false,
-            'indicator_order': planRow['indicator_order'] ?? 99,
+            'indicator_order': planRow['indicator_order'] ?? 999,
             'is_account_amount_indicator': false,
-            'account_div100_applied': isAccountIndicator(indName),
+            'account_div100_applied': isAcct,
             'source': 'uploaded_docs_fallback',
           });
         }
       }
 
       rows.sort(
-        (a, b) => (a['indicator_order'] as int).compareTo(
-          b['indicator_order'] as int,
+        (a, b) => ((a['indicator_order'] ?? 999) as int).compareTo(
+          (b['indicator_order'] ?? 999) as int,
         ),
       );
 
@@ -13418,7 +13428,16 @@ extension EmployeeMenuPermissionsExtension on SupabaseService {
       return {
         'error': e.toString(),
         'employee': empData,
-        'rows': [],
+        'rows': >[],
       };
     }
+  }
+
+  bool _isAccountIndicatorFallback(String indicatorName) {
+    final lower = indicatorName.trim().toLowerCase();
+    return lower.contains('account') || lower.contains('acc');
+  }
+
+  double _applyAccountDivRuleFallback(double value, bool isAccount) {
+    return isAccount ? (value / 100.0) : value;
   }
