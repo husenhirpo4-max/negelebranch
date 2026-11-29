@@ -13289,4 +13289,197 @@ extension EmployeeMenuPermissionsExtension on SupabaseService {
       return false;
     }
   }
-}
+
+  Future> buildIndividualPlanFromUploadedDocs({
+    required Map<String, dynamic> empData,
+    required String employeeBranch,
+    required String normalizedPosition,
+    required String month,
+    required String planPeriod,
+    required List> positionCascadeRows,
+    required List> branchPlan,
+    Map<String, double> monthlyOverrides = const {},
+  }) async {
+    try {
+      final isCsoPos = _isCsoPosition(normalizedPosition);
+      final activeCsoCount =
+          isCsoPos ? await getActiveCsoCount(employeeBranch) : 0;
+
+      final uploadedPlanResp = await client
+          .from('uploaded_branch_plan_rows')
+          .select()
+          .eq('branch_name', employeeBranch)
+          .eq('plan_period', planPeriod)
+          .eq('is_active', true);
+      final uploadedPlanRows = List>.from(
+        uploadedPlanResp as List,
+      );
+      final sourcePlanRows =
+          uploadedPlanRows.isNotEmpty ? uploadedPlanRows : branchPlan;
+
+      final monthCol = _monthToColumn(month);
+      final rows = >[];
+
+      for (final rule in positionCascadeRows) {
+        final applicableMonth = rule['applicable_month']?.toString();
+        if (applicableMonth != null &&
+            applicableMonth.isNotEmpty &&
+            applicableMonth.toLowerCase() != month.toLowerCase()) {
+          continue;
+        }
+
+        final indicatorKey = (rule['indicator_key']?.toString() ?? '').trim();
+        final ruleIndicatorName =
+            (rule['indicator_name']?.toString() ?? '').trim();
+        final rawPct = (rule['cascade_percentage'] as num?)?.toDouble() ?? 0.0;
+        final storedOriginalCsoPct =
+            (rule['original_cso_percentage'] as num?)?.toDouble();
+
+        double effectivePct = rawPct;
+        double? originalCsoPct = storedOriginalCsoPct;
+
+        if (isCsoPos) {
+          final poolPct = storedOriginalCsoPct ??
+              (rawPct > 0 ? rawPct : _getIndicatorCsoPoolPct(indicatorKey));
+          originalCsoPct = poolPct;
+          effectivePct =
+              activeCsoCount > 0 ? (poolPct / activeCsoCount) : 0.0;
+        }
+
+        final matchingPlanRows = sourcePlanRows.where((bp) {
+          final bpKey =
+              (bp['cascade_indicator_key']?.toString() ?? '').trim();
+          final bpName = (bp['indicator_name']?.toString() ?? '').trim();
+          final keyMatch = indicatorKey.isNotEmpty && bpKey == indicatorKey;
+          final nameMatch = _indicatorKeyMatches(bpName, indicatorKey) ||
+              (ruleIndicatorName.isNotEmpty &&
+                  bpName.toLowerCase() == ruleIndicatorName.toLowerCase());
+          return keyMatch || nameMatch;
+        }).toList();
+
+        for (final planRow in matchingPlanRows) {
+          final cat =
+              (planRow['indicator_category'] as String? ?? '').toLowerCase();
+          final indName = (planRow['indicator_name'] as String? ?? '');
+          if (cat == 'deposit' && !_isCanonicalDepositName(indName)) continue;
+
+          final rawMonthly =
+              (planRow[monthCol] as num?)?.toDouble() ?? 0.0;
+          final rawActual =
+              (planRow['actual_value'] as num?)?.toDouble() ?? 0.0;
+
+          final overrideKey = '$indName|$month';
+          final effectiveMonthly = monthlyOverrides.containsKey(overrideKey)
+              ? monthlyOverrides[overrideKey]!
+              : rawMonthly;
+
+          final normalizedMonthly =
+              applyAccountDivRule(effectiveMonthly, indName);
+          final normalizedActual = applyAccountDivRule(rawActual, indName);
+
+          rows.add({
+            'indicator_key': indicatorKey,
+            'indicator_name': indName,
+            'indicator_display_name':
+                rule['indicator_display_name'] ?? indName,
+            'indicator_category': planRow['indicator_category'] ?? '',
+            'branch_monthly_target': normalizedMonthly,
+            'branch_actual': normalizedActual,
+            'cascade_percentage': effectivePct,
+            'original_cso_percentage': originalCsoPct,
+            'cso_count_at_calculation': isCsoPos ? activeCsoCount : null,
+            'individual_target': normalizedMonthly * effectivePct / 100.0,
+            'individual_actual': normalizedActual * effectivePct / 100.0,
+            'is_percentage': planRow['is_percentage'] ?? false,
+            'indicator_order': planRow['indicator_order'] ?? 99,
+            'is_account_amount_indicator': false,
+            'account_div100_applied': isAccountIndicator(indName),
+            'source': 'uploaded_docs_fallback',
+          });
+        }
+      }
+
+      rows.sort(
+        (a, b) => (a['indicator_order'] as int).compareTo(
+          b['indicator_order'] as int,
+        ),
+      );
+
+      return {
+        'employee': empData,
+        'position': normalizedPosition,
+        'month': month,
+        'plan_period': planPeriod,
+        'rows': rows,
+        'source': 'uploaded_docs_fallback',
+      };
+    } catch (e) {
+      debugPrint('buildIndividualPlanFromUploadedDocs error: $e');
+      return {
+        'error': e.toString(),
+        'employee': empData,
+        'rows': [],
+      };
+    }
+  }
+
+  String _monthToColumn(String month) {
+    switch (month.trim().toLowerCase()) {
+      case 'july':
+        return 'july_value';
+      case 'august':
+        return 'august_value';
+      case 'september':
+        return 'september_value';
+      case 'october':
+        return 'october_value';
+      case 'november':
+        return 'november_value';
+      case 'december':
+        return 'december_value';
+      case 'january':
+        return 'january_value';
+      case 'february':
+        return 'february_value';
+      case 'march':
+        return 'march_value';
+      case 'april':
+        return 'april_value';
+      case 'may':
+        return 'may_value';
+      case 'june':
+        return 'june_value';
+      default:
+        return 'july_value';
+    }
+  }
+
+  bool _isCsoPosition(String pos) {
+    final lower = pos.trim().toLowerCase();
+    return lower == 'cso' || lower.contains('customer service officer');
+  }
+
+  double _getIndicatorCsoPoolPct(String indicatorKey) {
+    switch (indicatorKey.trim().toLowerCase()) {
+      case 'deposit':
+      case 'deposit_mobilization':
+        return 25.0;
+      default:
+        return 0.0;
+    }
+  }
+
+  bool _indicatorKeyMatches(String indicatorName, String key) {
+    final nameLower = indicatorName.trim().toLowerCase();
+    final keyLower = key.trim().toLowerCase();
+    if (nameLower.isEmpty || keyLower.isEmpty) return false;
+    return nameLower == keyLower ||
+        nameLower.contains(keyLower.replaceAll('_', ' '));
+  }
+
+  bool _isCanonicalDepositName(String name) {
+    final lower = name.trim().toLowerCase();
+    return lower == 'deposit' ||
+        lower == 'deposit mobilization' ||
+        lower == 'total deposit';
+  }}
