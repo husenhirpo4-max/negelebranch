@@ -13421,4 +13421,4 @@ extension EmployeeMenuPermissionsExtension on SupabaseService {
         'rows': [],
       };
     }
-  }}
+  }
