@@ -20,7 +20,7 @@ class _DepositEmployeeDashboardState extends State<DepositEmployeeDashboard> {
   final _svc = DepositPerformanceService.instance;
   bool _loading = true;
   String? _error;
-  List> _rows = [];
+  List<Map<String, dynamic>> _rows = [];
   Map<String, dynamic> _ref = {};
   DateTime? _from;
   DateTime? _to;
@@ -43,7 +43,7 @@ class _DepositEmployeeDashboardState extends State<DepositEmployeeDashboard> {
       ]);
       if (!mounted) return;
       setState(() {
-        _rows = results[0] as List>;
+        _rows = results[0] as List<Map<String, dynamic>>;
         _ref = results[1] as Map<String, dynamic>;
         _loading = false;
       });
@@ -152,7 +152,7 @@ class _DepositEmployeeDashboardState extends State<DepositEmployeeDashboard> {
                                   child: Text(
                                     dep == null
                                         ? 'Unavailable'
-                                        : '${dep.format()}$cur',
+                                        : '${dep.format()} $cur',
                                     style: const TextStyle(
                                       fontSize: 26,
                                       fontWeight: FontWeight.w800,
@@ -310,3 +310,103 @@ class _DepositEmployeeDashboardState extends State<DepositEmployeeDashboard> {
           Icon(icon, color: color),
           const SizedBox(width: 10),
           Expanded(child: Text(msg, style: DepText.body)),
+        ],
+      ),
+    );
+  }
+
+  Widget _chart() {
+    final pts = _rows.reversed.toList();
+    final spots = <FlSpot>[];
+    for (var i = 0; i < pts.length; i++) {
+      final m = Money.fromJson(pts[i]['deposit_balance']);
+      if (m != null) spots.add(FlSpot(i.toDouble(), m.approx));
+    }
+    if (spots.length < 2) return const SizedBox.shrink();
+    return DepCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Balance over time', style: DepText.h2),
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 180,
+            child: LineChart(
+              LineChartData(
+                gridData: FlGridData(
+                  show: true,
+                  drawVerticalLine: false,
+                  getDrawingHorizontalLine: (_) =>
+                      const FlLine(color: DepColors.line, strokeWidth: 1),
+                ),
+                borderData: FlBorderData(show: false),
+                titlesData: const FlTitlesData(show: false),
+                lineTouchData: LineTouchData(
+                  touchTooltipData: LineTouchTooltipData(
+                    getTooltipItems: (touched) => touched.map((t) {
+                      final p = pts[t.x.toInt()];
+                      final m = Money.fromJson(p['deposit_balance']);
+                      return LineTooltipItem(
+                        '${depFormatDate(p['performance_date'])}\n${m?.format() ?? ''}',
+                        const TextStyle(color: Colors.white, fontSize: 11),
+                      );
+                    }).toList(),
+                  ),
+                ),
+                lineBarsData: [
+                  LineChartBarData(
+                    spots: spots,
+                    isCurved: true,
+                    color: DepColors.orange,
+                    barWidth: 3,
+                    dotData: const FlDotData(show: true),
+                    belowBarData: BarAreaData(
+                      show: true,
+                      color: DepColors.orange.withValues(alpha: 0.12),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _historyTile(Map<String, dynamic> r) {
+    final diff = depDifference(r['deposit_balance'], r['june30_balance']);
+    final neg = diff?.isNegative ?? false;
+    final cur = (r['currency'] ?? 'ETB').toString();
+    final dep = Money.fromJson(r['deposit_balance']);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: DepCard(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    depFormatDate(r['performance_date']),
+                    style: DepText.muted,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    dep == null ? 'Unavailable' : '${dep.format()} $cur',
+                    style: DepText.number.copyWith(
+                      color: neg ? DepColors.negative : DepColors.text,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            DepDifferenceText(diff: diff, currency: cur),
+          ],
+        ),
+      ),
+    );
+  }
+}
