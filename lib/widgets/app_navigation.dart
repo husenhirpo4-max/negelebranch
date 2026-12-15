@@ -33,7 +33,6 @@ class _AppNavigationState extends State<AppNavigation> {
   int _selectedVisualIndex = 0;
   late ScrollController _scrollController;
 
-  // Manager menu reorder state
   List<_TabSpec>? _customOrderedTabs;
   bool _isReorderMode = false;
   bool _isSavingOrder = false;
@@ -77,7 +76,6 @@ class _AppNavigationState extends State<AppNavigation> {
   List<_TabSpec> _getVisibleTabs(bool isManager) {
     final user = SupabaseService.instance.currentUser;
 
-    // Restricted session: show ONLY Rpt Details
     if (user?.isRestrictedSession == true) {
       return _allTabs.where((tab) => tab.label == 'Rpt Details').toList();
     }
@@ -129,7 +127,6 @@ class _AppNavigationState extends State<AppNavigation> {
       if (tab.label == 'Employees' && isAreaManager) {
         return false;
       }
-      // Mapping and My Request are removed for all users and all roles
       if (tab.label == 'Mapping') {
         return false;
       }
