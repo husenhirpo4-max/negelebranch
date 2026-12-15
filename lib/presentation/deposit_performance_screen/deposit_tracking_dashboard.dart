@@ -42,14 +42,14 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
   bool _loading = true;
   bool _capturing = false;
   String? _error;
-  Map<String, dynamic> _ref = {};
-  List> _all = [];
+  Map _ref = {};
+  List _all = [];
 
   String? _branch; // selected branch (single authorized branch for managers)
   String? _employee; // employee key = Employee ID|Branch; null = all employees
 
-  List> _customers = [];
-  Map<String, dynamic> _customerReport = {};
+  List _customers = [];
+  Map _customerReport = {};
   bool _customersLoading = false;
   String? _customerError;
   String _customerMatchedBy = '';
@@ -57,12 +57,12 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
   // Live view of the customer table (after the user's filters + sorting).
   // Both the screenshot and selection-based CSV export use this so it matches
   // the exact rows currently selected/filtered on screen.
-  List> _customerView = [];
+  List _customerView = [];
   String _customerViewNote = '';
 
   // Every customer record of the active report (branch-restricted by the
   // server). Source of truth for the selectable 4th KPI metric.
-  List> _allCustomers = [];
+  List _allCustomers = [];
 
   @override
   void initState() {
@@ -71,7 +71,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
   }
 
   /// Stable key from the report row: Employee ID + Branch (never name alone).
-  static String _keyOf(Map<String, dynamic> r) {
+  static String _keyOf(Map r) {
     final id = (r['employee_staff_id'] ?? '').toString().trim().toUpperCase();
     final br = (r['branch_raw'] ?? '').toString().trim().toUpperCase();
     if (id.isEmpty) {
@@ -89,13 +89,13 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
       });
       return;
     }
-    final row = _all.where((r) => _keyOf(r) == key).toList();
+    final row = _all.where((raw) => _keyOf(raw as Map) == key).toList();
     final sid = row.isEmpty
         ? null
-        : (row.first['employee_staff_id'] ?? '').toString().trim();
+        : ((row.first as Map)['employee_staff_id'] ?? '').toString().trim();
     final ename = row.isEmpty
         ? null
-        : (row.first['employee_name'] ?? '').toString().trim();
+        : ((row.first as Map)['employee_name'] ?? '').toString().trim();
     if ((sid == null || sid.isEmpty) && (ename == null || ename.isEmpty)) {
       setState(() {
         _customers = [];
@@ -113,17 +113,13 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
         employeeName: ename,
       );
       if (!mounted || _employee != key) return;
-      // The server already restricts rows to the manager's authorized branch,
-      // the active report and this employee (normalized ID, then name).
       final list = ((res['rows'] as List?) ?? const [])
-          .map((e) => Map<String, dynamic>.from(e as Map))
+          .map((e) => Map.from(e as Map))
           .toList();
       setState(() {
         _customers = list;
         _customerMatchedBy = (res['matched_by'] ?? '').toString();
-        _customerReport = Map<String, dynamic>.from(
-          (res['report'] as Map?) ?? const {},
-        );
+        _customerReport = Map.from((res['report'] as Map?) ?? const {});
         _customersLoading = false;
       });
     } catch (e) {
@@ -141,7 +137,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
       if (!mounted) return;
       setState(() {
         _allCustomers = ((res['rows'] as List?) ?? const [])
-            .map((e) => Map<String, dynamic>.from(e as Map))
+            .map((e) => Map.from(e as Map))
             .toList();
       });
     } catch (_) {
@@ -161,17 +157,11 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
         _svc.activeReportOverviewFull(),
       ]);
       if (!mounted) return;
-      final rows = List>.from(
-        results[1] as List>,
-      );
-      // Employees present in the customer file but missing from the published
-      // overview (e.g. unmatched summary row) are appended, never duplicated.
-      // Dedupe on Employee ID alone (falling back to name) so a differing
-      // branch label between the summary and customer rows cannot hide or
-      // duplicate an employee.
+      final rows = [...(results[1] as List)];
       try {
         final extra = await _svc.overviewMissingEmployees();
-        String idOnly(Map<String, dynamic> r) {
+        String idOnly(dynamic raw) {
+          final r = raw as Map;
           final id = (r['employee_staff_id'] ?? '')
               .toString()
               .replaceAll(RegExp(r'[^A-Za-z0-9]'), '')
@@ -194,10 +184,11 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
       if (!mounted) return;
       final branchName = SupabaseService.instance.currentUser?.branch ?? '';
       setState(() {
-        _ref = results[0] as Map<String, dynamic>;
+        _ref = results[0] as Map;
         _all = rows;
         _branch ??= branchName.isEmpty ? null : branchName;
-        if (_employee != null && !rows.any((r) => _keyOf(r) == _employee)) {
+        if (_employee != null &&
+            !rows.any((raw) => _keyOf(raw as Map) == _employee)) {
           _employee = null;
         }
         _loading = false;
@@ -213,14 +204,15 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
     }
   }
 
-  List> get _rows => _employee == null
+  List get _rows => _employee == null
       ? _all
-      : _all.where((r) => _keyOf(r) == _employee).toList();
+      : _all.where((raw) => _keyOf(raw as Map) == _employee).toList();
 
   // ── Aggregates (null-aware: missing values are skipped, never zero) ──────
-  Money? _sum(List> rows, String key) {
+  Money? _sum(List rows, String key) {
     Money? total;
-    for (final r in rows) {
+    for (final raw in rows) {
+      final r = raw as Map;
       final m = Money.fromJson(r[key]);
       if (m == null) continue;
       total = total == null ? m : total + m;
@@ -228,9 +220,10 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
     return total;
   }
 
-  int? _sumMapped(List> rows) {
+  int? _sumMapped(List rows) {
     int? total;
-    for (final r in rows) {
+    for (final raw in rows) {
+      final r = raw as Map;
       final v = r['mapped_accounts_count'];
       final n = v is num ? v.toInt() : int.tryParse('${v ?? ''}');
       if (n == null) continue;
@@ -240,21 +233,21 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
   }
 
   /// Removes repeated source rows for the same employee (Employee ID + Branch).
-  List> _uniqueByEmployee(
-    List> rows,
-  ) {
+  List _uniqueByEmployee(List rows) {
     final seen = <String>{};
-    final out = >[];
-    for (final r in rows) {
+    final out = [];
+    for (final raw in rows) {
+      final r = raw as Map;
       if (seen.add(_keyOf(r))) out.add(r);
     }
     return out;
   }
 
-  String _avgMapped(List> rows) {
+  String _avgMapped(List rows) {
     var n = 0;
     var t = 0;
-    for (final r in rows) {
+    for (final raw in rows) {
+      final r = raw as Map;
       final v = r['mapped_accounts_count'];
       final x = v is num ? v.toInt() : int.tryParse('${v ?? ''}');
       if (x == null) continue;
@@ -287,16 +280,20 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
 
   /// Customer-level records in scope of the current Employee filter, with
   /// repeated source rows removed (same employee + account + customer).
-  List> _scopedCustomers() {
+  List _scopedCustomers() {
     final ids = _uniqueByEmployee(_rows)
         .map(
-          (r) => (r['employee_staff_id'] ?? '').toString().trim().toUpperCase(),
+          (raw) => ((raw as Map)['employee_staff_id'] ?? '')
+              .toString()
+              .trim()
+              .toUpperCase(),
         )
         .where((s) => s.isNotEmpty)
         .toSet();
     final seen = <String>{};
-    final out = >[];
-    for (final c in _allCustomers) {
+    final out = [];
+    for (final raw in _allCustomers) {
+      final c = raw as Map;
       final eid = (c['employee_staff_id'] ?? '')
           .toString()
           .trim()
@@ -304,7 +301,6 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
       if (_employee != null && !ids.contains(eid)) continue;
       final acc = (c['account_number'] ?? '').toString().trim().toUpperCase();
       final nm = (c['customer_name'] ?? '').toString().trim().toUpperCase();
-      // Rows without an account number cannot be matched as duplicates.
       final k = acc.isEmpty ? 'ROW:${c['id']}' : '$eid|$acc|$nm';
       if (seen.add(k)) out.add(c);
     }
@@ -312,14 +308,11 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
   }
 
   /// Title + value (+ negative flag) of the selectable metric card.
-  ({String caption, String value, bool negative}) _metricCard(
-    List> rows,
-  ) {
+  ({String caption, String value, bool negative}) _metricCard(List rows) {
     final cust = _scopedCustomers();
     final useCust = cust.isNotEmpty;
     final uniq = _uniqueByEmployee(rows);
 
-    // Customer field name differs from the employee-level column for Today.
     Money? total(String empKey, String custKey) =>
         useCust ? _sum(cust, custKey) : _sum(uniq, empKey);
 
@@ -368,9 +361,9 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
       case _mAvg:
       default:
         if (useCust) {
-          // Distinct accounts per employee, averaged across employees.
           final perEmp = <String, Set<String>>{};
-          for (final c in cust) {
+          for (final raw in cust) {
+            final c = raw as Map;
             final eid = (c['employee_staff_id'] ?? '')
                 .toString()
                 .trim()
@@ -397,12 +390,6 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
   }
 
   // ── Full-dashboard capture ───────────────────────────────────────────────
-  // Renders the ENTIRE dashboard (filters, KPIs, employee table and the
-  // full customer table with the active filters + sorting) in a hidden 1x1
-  // clipped layer as a
-  // stack of independent segments, each captured with a public toImage() call
-  // and stitched into one PNG. Chunking the customer rows keeps every bitmap
-  // within GPU limits, so no row or column is ever clipped or dropped.
   static const int _captureChunk = 120; // customer rows per segment
 
   Future<void> _capture() async {
@@ -416,10 +403,8 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
         1400.0,
       ].reduce((a, b) => a > b ? a : b);
 
-      final custRows = _employee == null
-          ? const >[]
-          : List>.from(_customerView);
-      final chunks = <List>>[];
+      final custRows = _employee == null ? const [] : [..._customerView];
+      final chunks = <List>[];
       for (var i = 0; i < custRows.length; i += _captureChunk) {
         final end = (i + _captureChunk > custRows.length)
             ? custRows.length
@@ -473,7 +458,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
                             padding: const EdgeInsets.symmetric(horizontal: 24),
                             child: DepCustomerPanel(
                               key: ValueKey('cap-$i'),
-                              rows: chunks[i],
+                              rows: _asTypedRows(chunks[i]),
                               expandAll: true,
                               showHeading: i == 0,
                               totalCount: custRows.length,
@@ -502,7 +487,6 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
         ),
       );
       Overlay.of(context).insert(entry);
-      // Let fonts load and the full tree lay out and paint before capturing.
       await Future.delayed(const Duration(milliseconds: 1200));
       await WidgetsBinding.instance.endOfFrame;
       await WidgetsBinding.instance.endOfFrame;
@@ -518,8 +502,6 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
         totalH += b.size.height;
       }
 
-      // High resolution (3x) by default; only lowered when the stitched bitmap
-      // would exceed memory limits. Content is never dropped.
       var ratio = 3.0;
       while ((width * ratio) * (totalH * ratio) > 220000000 && ratio > 1.0) {
         ratio -= 0.25;
@@ -573,12 +555,17 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
     }
   }
 
+  List> _asTypedRows(List source) => [
+    for (final raw in source)
+      if (raw is Map) Map<String, dynamic>.from(raw),
+  ];
+
   /// Everything above the customer table for the screenshot.
   Widget _captureTop(double width) {
     const pad = 24.0;
     final rows = _rows;
     final cur = rows.isNotEmpty
-        ? (rows.first['currency'] ?? 'ETB').toString()
+        ? ((rows.first as Map)['currency'] ?? 'ETB').toString()
         : 'ETB';
     return Padding(
       padding: const EdgeInsets.fromLTRB(pad, pad, pad, 12),
@@ -860,7 +847,8 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
           'Branch',
         ];
         final sb = StringBuffer('\uFEFF${head.map(_csvCell).join(',')}\r\n');
-        for (final r in rows) {
+        for (final raw in rows) {
+          final r = raw as Map;
           final custName =
               r['customer_name'] ?? r['account_holder'] ?? r['name'] ?? '';
           final acctNo =
@@ -938,7 +926,8 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
         'target_plan',
       ];
       final sb = StringBuffer('\uFEFF${head.map(_csvCell).join(',')}\r\n');
-      for (final r in rows) {
+      for (final raw in rows) {
+        final r = raw as Map;
         sb.write(
           '${keys.map((k) => _csvCell(k == 'employee_name' ? (r[k] ?? r['employee_username']) : r[k])).join(',')}\r\n',
         );
@@ -963,13 +952,16 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
     final rows = _uniqueByEmployee(_rows);
     final withDiff =
         rows
-            .map((r) => (r: r, d: Money.fromJson(r['diff_vs_june30'])))
+            .map((raw) {
+              final r = raw as Map;
+              return (r: r, d: Money.fromJson(r['diff_vs_june30']));
+            })
             .where((e) => e.d != null)
             .toList()
           ..sort((a, b) => b.d!.approx.compareTo(a.d!.approx));
     final up = withDiff.where((e) => !e.d!.isNegative && !e.d!.isZero).length;
     final down = withDiff.where((e) => e.d!.isNegative).length;
-    String nm(Map<String, dynamic> r) =>
+    String nm(Map r) =>
         (r['employee_name'] ?? r['employee_username'] ?? '').toString();
 
     Widget line(String label, String value, {Color? color}) => Padding(
@@ -1047,7 +1039,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
     final pad = forCapture ? 24.0 : 12.0;
     final rows = _rows;
     final cur = rows.isNotEmpty
-        ? (rows.first['currency'] ?? 'ETB').toString()
+        ? ((rows.first as Map)['currency'] ?? 'ETB').toString()
         : 'ETB';
 
     return Padding(
@@ -1124,7 +1116,8 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
     final branchName = _branch ?? '—';
     final seen = <String>{};
     final emps = <MapEntry<String, String>>[];
-    for (final r in _all) {
+    for (final raw in _all) {
+      final r = raw as Map;
       final k = _keyOf(r);
       if (!seen.add(k)) continue;
       final n = (r['employee_name'] ?? r['employee_username'] ?? '').toString();
@@ -1343,11 +1336,12 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
   String _scopeLabel() {
     final row = _employee == null
         ? null
-        : _all.where((r) => _keyOf(r) == _employee).toList();
+        : _all.where((raw) => _keyOf(raw as Map) == _employee).toList();
     if (row == null || row.isEmpty) return _branch ?? '';
-    final n = (row.first['employee_name'] ?? '').toString().trim();
-    final id = (row.first['employee_staff_id'] ?? '').toString().trim();
-    final br = (row.first['branch_raw'] ?? _branch ?? '').toString().trim();
+    final first = row.first as Map;
+    final n = (first['employee_name'] ?? '').toString().trim();
+    final id = (first['employee_staff_id'] ?? '').toString().trim();
+    final br = (first['branch_raw'] ?? _branch ?? '').toString().trim();
     return '$n${id.isEmpty ? '' : ' ($id)'}${br.isEmpty ? '' : ' – $br'}';
   }
 
@@ -1379,8 +1373,9 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
     }
     final rep = _customerReport;
     final cur = _rows.isNotEmpty
-        ? (_rows.first['currency'] ?? 'ETB').toString()
+        ? ((_rows.first as Map)['currency'] ?? 'ETB').toString()
         : 'ETB';
+    final typedCustomers = _asTypedRows(_customers);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1395,7 +1390,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
           ),
         DepEmployeeCustomersTable(
           key: ValueKey('cust-$_employee'),
-          rows: _customers,
+          rows: typedCustomers,
           employeeLabel: _scopeLabel(),
           currency: cur,
           matchedBy: _customerMatchedBy,
@@ -1403,7 +1398,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
         const SizedBox(height: 12),
         DepBelowBaselinePanel(
           key: ValueKey('below-$_employee'),
-          rows: _customers,
+          rows: typedCustomers,
           scopeLabel: _scopeLabel(),
           reportLabel: _reportLabel(),
           currency: cur,
@@ -1411,14 +1406,14 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
         const SizedBox(height: 12),
         DepDepositorAnalysis(
           key: ValueKey('analysis-$_employee'),
-          rows: _customers,
+          rows: typedCustomers,
           scopeLabel: _scopeLabel(),
           reportLabel: _reportLabel(),
           currency: cur,
         ),
         const SizedBox(height: 12),
         DepCustomerPanel(
-          rows: _customers,
+          rows: typedCustomers,
           scopeLabel: _scopeLabel(),
           reportLabel: _reportLabel(),
           onViewChanged: (v) => _customerView = v,
@@ -1461,7 +1456,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
   );
 
   // ── KPI cards ────────────────────────────────────────────────────────────
-  Widget _kpis(List> rows, String cur, double w) {
+  Widget _kpis(List rows, String cur, double w) {
     final dep = _sum(rows, 'deposit_balance');
     final mapped = _sumMapped(rows);
     final net = _sum(rows, 'diff_vs_june30');
@@ -1513,7 +1508,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
   );
 
   // ── Table card ───────────────────────────────────────────────────────────
-  Widget _tableCard(List> rows, bool forCapture) {
+  Widget _tableCard(List rows, bool forCapture) {
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -1528,7 +1523,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(12.0),
-        child: DepDataTable(rows: rows, expanded: forCapture),
+        child: DepDataTable(rows: _asTypedRows(rows), expanded: forCapture),
       ),
     );
   }
