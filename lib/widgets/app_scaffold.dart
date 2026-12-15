@@ -33,7 +33,7 @@ class _AppScaffoldState extends State<AppScaffold> {
     super.dispose();
   }
 
-  /// Nav bar height for mobile web (compact) — must match AppNavigation._navHeight
+  /// Nav bar height by viewport — must stay in sync with AppNavigation._navHeight
   static double _navBarHeight(BuildContext context) {
     if (kIsWeb) {
       final width = MediaQuery.of(context).size.width;
@@ -52,19 +52,12 @@ class _AppScaffoldState extends State<AppScaffold> {
     if (isCompactWeb) {
       // ── MOBILE WEB: three-area fixed layout ──────────────────────────────
       //
-      // index.html applies env(safe-area-inset-top) as padding on the <html>
-      // element, so the Flutter canvas already starts below the notch.
-      //
-      // However MediaQuery.viewPadding.top reflects the OS-level status bar
-      // height. We add a SizedBox spacer equal to viewPadding.top so the
-      // app header is never hidden behind browser chrome on iOS Safari.
-      //
-      // For the bottom we add both the nav bar height AND viewPadding.bottom
-      // (home indicator / Android gesture bar) so the last content row is
-      // always reachable.
+      // Top spacer reserves clearance for mobile browser chrome / status bar.
+      // Middle Expanded region scrolls independently with bottom clearance
+      // equal to the nav bar height plus bottom safe area.
+      // Bottom AppNavigation renders once and applies safeBottom internally.
 
       final navH = _navBarHeight(context);
-      // Use the larger of viewPadding.top and padding.top for safety
       final safeTop = mq.viewPadding.top > 0
           ? mq.viewPadding.top
           : mq.padding.top;
@@ -75,48 +68,39 @@ class _AppScaffoldState extends State<AppScaffold> {
       return Scaffold(
         resizeToAvoidBottomInset: true,
         backgroundColor: Colors.transparent,
-        body: Column(
-          children: [
-            // ── TOP SAFE-AREA SPACER ─────────────────────────────────────
-            // Reserves space for the browser status bar / notch so the app
-            // header is never hidden behind browser chrome on iPhone.
-            if (safeTop > 0) SizedBox(height: safeTop),
+        body: SizedBox.expand(
+          child: Column(
+            children: [
+              // ── TOP SAFE-AREA SPACER ─────────────────────────────────────
+              if (safeTop > 0) SizedBox(height: safeTop),
 
-            // ── MIDDLE: only this area scrolls ──────────────────────────
-            // Override MediaQuery padding so inner Scaffolds know the nav
-            // bar height and add appropriate content padding automatically.
-            Expanded(
-              child: MediaQuery(
-                data: mq.copyWith(
-                  padding: mq.padding.copyWith(
-                    top: 0, // already handled by SizedBox above
-                    bottom: navH + safeBottom,
+              // ── MIDDLE: scrollable / active route area ───────────────────
+              Expanded(
+                child: MediaQuery(
+                  data: mq.copyWith(
+                    padding: mq.padding.copyWith(
+                      top: 0,
+                      bottom: navH + safeBottom,
+                    ),
+                    viewPadding: mq.viewPadding.copyWith(
+                      top: 0,
+                      bottom: navH + safeBottom,
+                    ),
+                    viewInsets: mq.viewInsets,
                   ),
-                  viewPadding: mq.viewPadding.copyWith(
-                    top: 0,
-                    bottom: navH + safeBottom,
-                  ),
-                  viewInsets: mq.viewInsets,
+                  child: WatermarkBackground(child: widget.navigationShell),
                 ),
-                child: WatermarkBackground(child: widget.navigationShell),
               ),
-            ),
 
-            // ── BOTTOM NAV: pinned, never scrolls vertically ─────────────
-            AppNavigation(navigationShell: widget.navigationShell),
-
-            // ── BOTTOM SAFE-AREA SPACER ──────────────────────────────────
-            // Reserves space for the iOS home indicator / Android nav bar
-            // below the bottom navigation bar itself.
-            if (safeBottom > 0) SizedBox(height: safeBottom),
-          ],
+              // ── BOTTOM NAV: pinned at bottom, handles safeBottom once ────
+              AppNavigation(navigationShell: widget.navigationShell),
+            ],
+          ),
         ),
       );
     }
 
-    // ── NATIVE MOBILE / TABLET / DESKTOP: original layout ────────────────
-    // SafeArea top ensures content stays below notch/status bar on native.
-    // bottomNavigationBar is handled by Scaffold (standard Flutter behavior).
+    // ── NATIVE MOBILE / TABLET / DESKTOP LAYOUT ──────────────────────────
     return Scaffold(
       resizeToAvoidBottomInset: true,
       body: SafeArea(
