@@ -26,12 +26,12 @@ class _DepositManagerDashboardState extends State<DepositManagerDashboard>
   String _busyLabel = '';
   String? _error;
   Map<String, dynamic> _active = {};
-  List> _reports = [];
-  List> _allRows = [];
-  List> get _rows => _employee == null
+  List _reports = [];
+  List _allRows = [];
+  List get _rows => _employee == null
       ? _allRows
-      : _allRows.where((r) => _rowKey(r) == _employee).toList();
-  List> _employees = [];
+      : _allRows.where((r) => _rowKey(r as Map<String, dynamic>) == _employee).toList();
+  List _employees = [];
 
   String? _employee;
 
@@ -124,15 +124,14 @@ class _DepositManagerDashboardState extends State<DepositManagerDashboard>
         _svc.activeReportOverviewFull(),
       ]);
       if (!mounted) return;
-      final mergedRows = List>.from(
-        results[2] as List>,
-      );
+      final mergedRows = [...(results[2] as List)];
       // Employees present in the customer file but missing from the published
       // overview (e.g. Hussien Hirpo Boke, the branch manager) are appended,
       // never duplicated. Dedupe on Employee ID alone (fallback: name).
       try {
         final extra = await _svc.overviewMissingEmployees();
-        String idOnly(Map<String, dynamic> r) {
+        String idOnly(dynamic raw) {
+          final r = raw as Map<String, dynamic>;
           final id = (r['employee_staff_id'] ?? '')
               .toString()
               .replaceAll(RegExp(r'[^A-Za-z0-9]'), '')
@@ -155,14 +154,14 @@ class _DepositManagerDashboardState extends State<DepositManagerDashboard>
       if (!mounted) return;
       setState(() {
         _active = results[0] as Map<String, dynamic>;
-        _reports = results[1] as List>;
+        _reports = results[1] as List;
         _allRows = mergedRows;
         // Employee dropdown comes from the latest published report plus any
         // employee found only in its customer file.
         final seen = <String>{};
         _employees = [
           for (final r in _allRows)
-            if (seen.add(_rowKey(r))) r,
+            if (seen.add(_rowKey(r as Map<String, dynamic>))) r,
         ];
         if (_employee != null && !seen.contains(_employee)) _employee = null;
         _loading = false;
@@ -555,7 +554,7 @@ class _DepositManagerDashboardState extends State<DepositManagerDashboard>
   Widget _referenceTab() {
     final exists = _active['exists'] == true;
     final drafts = _reports
-        .where((r) => r['reference_status'] == 'draft')
+        .where((r) => (r as Map<String, dynamic>)['reference_status'] == 'draft')
         .toList();
     return RefreshIndicator(
       color: DepColors.orange,
@@ -762,7 +761,8 @@ class _DepositManagerDashboardState extends State<DepositManagerDashboard>
     var totalMappedAccounts = 0;
     var hasMapped = false;
 
-    for (final r in _rows) {
+    for (final rawRow in _rows) {
+      final r = rawRow as Map<String, dynamic>;
       final dep = Money.fromJson(r['deposit_balance']);
       if (dep != null) {
         totalDeposit = totalDeposit + dep;
@@ -793,7 +793,8 @@ class _DepositManagerDashboardState extends State<DepositManagerDashboard>
       }
     }
 
-    final empCount = _rows.map(_rowKey).toSet().length;
+    final empCount =
+        _rows.map((rawRow) => _rowKey(rawRow as Map<String, dynamic>)).toSet().length;
     final denominator = empCount > 0 ? empCount : 1;
 
     final depositText = hasDeposit ? totalDeposit.format() : 'Unavailable';
@@ -833,15 +834,16 @@ class _DepositManagerDashboardState extends State<DepositManagerDashboard>
                 value: null,
                 child: Text('All employees'),
               ),
-              ..._employees.map(
-                (e) => DropdownMenuItem<String?>(
+              ..._employees.map((rawE) {
+                final e = rawE as Map<String, dynamic>;
+                return DropdownMenuItem<String?>(
                   value: _rowKey(e),
                   child: Text(
                     '${e['employee_name'] ?? e['employee_username'] ?? ''}${(e['employee_staff_id'] ?? '').toString().isEmpty ? '' : ' (${e['employee_staff_id']})'}',
                     overflow: TextOverflow.ellipsis,
                   ),
-                ),
-              ),
+                );
+              }),
             ],
             onChanged: (v) => setState(() => _employee = v),
           ),
@@ -895,7 +897,7 @@ class _DepositManagerDashboardState extends State<DepositManagerDashboard>
                   ),
                 ),
                 ...List.generate(_rows.length, (i) {
-                  final r = _rows[i];
+                  final r = _rows[i] as Map<String, dynamic>;
                   final diff = depDifference(
                     r['deposit_balance'],
                     r['june30_balance'],
@@ -988,7 +990,7 @@ class _DepositManagerDashboardState extends State<DepositManagerDashboard>
       itemCount: _reports.length,
       separatorBuilder: (_, __) => const SizedBox(height: 10),
       itemBuilder: (_, i) {
-        final r = _reports[i];
+        final r = _reports[i] as Map<String, dynamic>;
         final status = (r['reference_status'] ?? 'draft').toString();
         final color = switch (status) {
           'active' => DepColors.positive,
