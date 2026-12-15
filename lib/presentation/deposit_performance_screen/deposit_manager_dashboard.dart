@@ -56,6 +56,62 @@ class _DepositManagerDashboardState extends State<DepositManagerDashboard>
     super.dispose();
   }
 
+  Widget buildMatchedSummaryStack({
+    required String totalOutstandingDepositsToday,
+    required String totalMappedAccounts,
+    required String netDepositDiff,
+    required String avgMappedAccounts,
+    double depositProgress = 0.24,
+    double mappedProgress = 0.22,
+    double diffProgress = 0.26,
+    double avgProgress = 0.20,
+  }) {
+    const orange = Color(0xFFEA7A1E);
+    const navy = Color(0xFF1E3A8A);
+    const gap = 10.0;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ReferenceKpiCard(
+          title: 'TOTAL OUTSTANDING DEPOSITS TODAY',
+          value: totalOutstandingDepositsToday,
+          icon: Icons.savings_rounded,
+          headerColor: orange,
+          valueColor: orange,
+          progress: depositProgress,
+        ),
+        const SizedBox(height: gap),
+        ReferenceKpiCard(
+          title: 'TOTAL MAPPED ACCOUNTS',
+          value: totalMappedAccounts,
+          icon: Icons.groups_rounded,
+          headerColor: navy,
+          valueColor: navy,
+          progress: mappedProgress,
+        ),
+        const SizedBox(height: gap),
+        ReferenceKpiCard(
+          title: 'NET DEPOSIT DIFF (VS JUNE 30)',
+          value: netDepositDiff,
+          icon: Icons.trending_up_rounded,
+          headerColor: orange,
+          valueColor: orange,
+          progress: diffProgress,
+        ),
+        const SizedBox(height: gap),
+        ReferenceKpiCard(
+          title: 'AVG MAPPED ACCOUNTS',
+          value: avgMappedAccounts,
+          icon: Icons.badge_rounded,
+          headerColor: navy,
+          valueColor: navy,
+          progress: avgProgress,
+        ),
+      ],
+    );
+  }
+
   Future<void> _load() async {
     setState(() {
       _loading = true;
@@ -747,49 +803,11 @@ class _DepositManagerDashboardState extends State<DepositManagerDashboard>
         ? (totalMappedAccounts / denominator).toStringAsFixed(1)
         : 'Unavailable';
 
-    final diffNegative = hasDiff && totalDiff.isNegative;
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ReferenceKpiCard(
-          title: 'TOTAL OUTSTANDING DEPOSITS TODAY',
-          value: depositText,
-          icon: Icons.savings_rounded,
-          headerColor: DepColors.orange,
-          valueColor: DepColors.orange,
-          progress: 0.24,
-        ),
-        const SizedBox(height: 10),
-        ReferenceKpiCard(
-          title: 'TOTAL MAPPED ACCOUNTS',
-          value: mappedText,
-          icon: Icons.groups_rounded,
-          headerColor: DepColors.navy,
-          valueColor: DepColors.navy,
-          progress: 0.22,
-        ),
-        const SizedBox(height: 10),
-        ReferenceKpiCard(
-          title: 'NET DEPOSIT DIFF (VS JUNE 30)',
-          value: diffText,
-          icon: diffNegative
-              ? Icons.trending_down_rounded
-              : Icons.trending_up_rounded,
-          headerColor: DepColors.orange,
-          valueColor: diffNegative ? DepColors.negative : DepColors.orange,
-          progress: 0.26,
-        ),
-        const SizedBox(height: 10),
-        ReferenceKpiCard(
-          title: 'AVG MAPPED ACCOUNTS',
-          value: avgMappedText,
-          icon: Icons.badge_rounded,
-          headerColor: DepColors.navy,
-          valueColor: DepColors.navy,
-          progress: 0.20,
-        ),
-      ],
+    return buildMatchedSummaryStack(
+      totalOutstandingDepositsToday: depositText,
+      totalMappedAccounts: mappedText,
+      netDepositDiff: diffText,
+      avgMappedAccounts: avgMappedText,
     );
   }
 
