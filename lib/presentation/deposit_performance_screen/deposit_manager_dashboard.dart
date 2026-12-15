@@ -26,12 +26,12 @@ class _DepositManagerDashboardState extends State<DepositManagerDashboard>
   String _busyLabel = '';
   String? _error;
   Map<String, dynamic> _active = {};
-  List<Map<String, dynamic>> _reports = [];
-  List<Map<String, dynamic>> _allRows = [];
-  List<Map<String, dynamic>> get _rows => _employee == null
+  List> _reports = [];
+  List> _allRows = [];
+  List> get _rows => _employee == null
       ? _allRows
       : _allRows.where((r) => _rowKey(r) == _employee).toList();
-  List<Map<String, dynamic>> _employees = [];
+  List> _employees = [];
 
   String? _employee;
 
@@ -68,8 +68,8 @@ class _DepositManagerDashboardState extends State<DepositManagerDashboard>
         _svc.activeReportOverviewFull(),
       ]);
       if (!mounted) return;
-      final mergedRows = List<Map<String, dynamic>>.from(
-        results[2] as List<Map<String, dynamic>>,
+      final mergedRows = List>.from(
+        results[2] as List>,
       );
       // Employees present in the customer file but missing from the published
       // overview (e.g. Hussien Hirpo Boke, the branch manager) are appended,
@@ -99,7 +99,7 @@ class _DepositManagerDashboardState extends State<DepositManagerDashboard>
       if (!mounted) return;
       setState(() {
         _active = results[0] as Map<String, dynamic>;
-        _reports = results[1] as List<Map<String, dynamic>>;
+        _reports = results[1] as List>;
         _allRows = mergedRows;
         // Employee dropdown comes from the latest published report plus any
         // employee found only in its customer file.
@@ -505,11 +505,11 @@ class _DepositManagerDashboardState extends State<DepositManagerDashboard>
       color: DepColors.orange,
       onRefresh: _load,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(14, 14, 14, 96),
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 96),
         children: [
           exists ? _activeCard() : _noReferenceCard(),
           if (drafts.isNotEmpty) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             DepCard(
               color: DepColors.orangeSoft,
               child: Row(
@@ -529,7 +529,7 @@ class _DepositManagerDashboardState extends State<DepositManagerDashboard>
               ),
             ),
           ],
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           _structuredSection(exists),
         ],
       ),
@@ -690,71 +690,106 @@ class _DepositManagerDashboardState extends State<DepositManagerDashboard>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _summaryStats(),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
         _filters(),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
         _table(),
       ],
     );
   }
 
   Widget _summaryStats() {
-    int count(bool Function(Money d) test) => _rows.where((r) {
-      final d = depDifference(
+    Money totalDeposit = Money.zero;
+    var hasDeposit = false;
+    Money totalDiff = Money.zero;
+    var hasDiff = false;
+    var totalMappedAccounts = 0;
+    var hasMapped = false;
+
+    for (final r in _rows) {
+      final dep = Money.fromJson(r['deposit_balance']);
+      if (dep != null) {
+        totalDeposit = totalDeposit + dep;
+        hasDeposit = true;
+      }
+
+      final diff = depDifference(
         r['deposit_balance'],
         r['june30_balance'],
         r['diff_vs_june30'] ?? r['difference'],
       );
-      return d != null && test(d);
-    }).length;
-    final below = count((d) => d.isNegative);
-    final above = count((d) => !d.isNegative && !d.isZero);
-    final unchanged = count((d) => d.isZero);
-    final uniqueEmp = _rows.map((r) => r['employee_username']).toSet().length;
-    return LayoutBuilder(
-      builder: (context, c) {
-        final cols = c.maxWidth > 900 ? 4 : 2;
-        const gap = 10.0;
-        final cw = (c.maxWidth - gap * (cols - 1)) / cols;
-        Widget s(Widget w) => SizedBox(width: cw, child: w);
-        return Wrap(
-          spacing: gap,
-          runSpacing: gap,
-          children: [
-            s(
-              DepStat(
-                label: 'Employees',
-                value: '$uniqueEmp',
-                icon: Icons.groups_rounded,
-              ),
-            ),
-            s(
-              DepStat(
-                label: 'Below June 30',
-                value: '$below',
-                icon: Icons.trending_down_rounded,
-                accent: DepColors.negative,
-                valueColor: below > 0 ? DepColors.negative : null,
-              ),
-            ),
-            s(
-              DepStat(
-                label: 'Above June 30',
-                value: '$above',
-                icon: Icons.trending_up_rounded,
-                accent: DepColors.positive,
-              ),
-            ),
-            s(
-              DepStat(
-                label: 'Unchanged',
-                value: '$unchanged',
-                icon: Icons.drag_handle_rounded,
-              ),
-            ),
-          ],
-        );
-      },
+      if (diff != null) {
+        totalDiff = totalDiff + diff;
+        hasDiff = true;
+      }
+
+      final rawMapped =
+          r['mapped_accounts_count'] ??
+          r['mapped_accounts'] ??
+          r['mapped_no'] ??
+          r['accounts_count'];
+      final mapped = rawMapped is num
+          ? rawMapped.toInt()
+          : int.tryParse('${rawMapped ?? ''}');
+      if (mapped != null) {
+        totalMappedAccounts += mapped;
+        hasMapped = true;
+      }
+    }
+
+    final empCount = _rows.map(_rowKey).toSet().length;
+    final denominator = empCount > 0 ? empCount : 1;
+
+    final depositText = hasDeposit ? totalDeposit.format() : 'Unavailable';
+    final mappedText = hasMapped ? '$totalMappedAccounts' : 'Unavailable';
+    final diffText = hasDiff ? totalDiff.format() : 'Unavailable';
+    final avgMappedText = hasMapped
+        ? (totalMappedAccounts / denominator).toStringAsFixed(1)
+        : 'Unavailable';
+
+    final diffNegative = hasDiff && totalDiff.isNegative;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ReferenceKpiCard(
+          title: 'TOTAL OUTSTANDING DEPOSITS TODAY',
+          value: depositText,
+          icon: Icons.savings_rounded,
+          headerColor: DepColors.orange,
+          valueColor: DepColors.orange,
+          progress: 0.24,
+        ),
+        const SizedBox(height: 10),
+        ReferenceKpiCard(
+          title: 'TOTAL MAPPED ACCOUNTS',
+          value: mappedText,
+          icon: Icons.groups_rounded,
+          headerColor: DepColors.navy,
+          valueColor: DepColors.navy,
+          progress: 0.22,
+        ),
+        const SizedBox(height: 10),
+        ReferenceKpiCard(
+          title: 'NET DEPOSIT DIFF (VS JUNE 30)',
+          value: diffText,
+          icon: diffNegative
+              ? Icons.trending_down_rounded
+              : Icons.trending_up_rounded,
+          headerColor: DepColors.orange,
+          valueColor: diffNegative ? DepColors.negative : DepColors.orange,
+          progress: 0.26,
+        ),
+        const SizedBox(height: 10),
+        ReferenceKpiCard(
+          title: 'AVG MAPPED ACCOUNTS',
+          value: avgMappedText,
+          icon: Icons.badge_rounded,
+          headerColor: DepColors.navy,
+          valueColor: DepColors.navy,
+          progress: 0.20,
+        ),
+      ],
     );
   }
 
@@ -1159,4 +1194,140 @@ class _UploadDetails {
   final String fy;
   final bool activate;
   _UploadDetails(this.date, this.fy, this.activate);
+}
+
+class ReferenceKpiCard extends StatelessWidget {
+  final String title;
+  final String value;
+  final IconData icon;
+  final Color headerColor;
+  final Color valueColor;
+  final double progress;
+
+  const ReferenceKpiCard({
+    super.key,
+    required this.title,
+    required this.value,
+    required this.icon,
+    required this.headerColor,
+    required this.valueColor,
+    this.progress = 0.25,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final width = MediaQuery.of(context).size.width;
+    final isCompact = width < 420;
+    final clampedProgress = progress.clamp(0.05, 1.0);
+    final trackColor = headerColor.withValues(alpha: 0.14);
+
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            color: headerColor,
+            padding: EdgeInsets.symmetric(
+              horizontal: isCompact ? 10 : 14,
+              vertical: isCompact ? 7 : 9,
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  icon,
+                  color: Colors.white,
+                  size: isCompact ? 15 : 17,
+                ),
+                const SizedBox(width: 7),
+                Flexible(
+                  child: Text(
+                    title.toUpperCase(),
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                      fontSize: isCompact ? 10.5 : 12,
+                      letterSpacing: 0.4,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(
+            color: Colors.white,
+            padding: EdgeInsets.fromLTRB(
+              isCompact ? 12 : 16,
+              isCompact ? 7 : 8,
+              isCompact ? 12 : 16,
+              0,
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: SizedBox(
+                height: 4.5,
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    return Stack(
+                      children: [
+                        Container(
+                          width: constraints.maxWidth,
+                          color: trackColor,
+                        ),
+                        Container(
+                          width: constraints.maxWidth * clampedProgress,
+                          color: headerColor,
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+          Container(
+            color: Colors.white,
+            padding: EdgeInsets.fromLTRB(
+              isCompact ? 10 : 14,
+              isCompact ? 6 : 8,
+              isCompact ? 10 : 14,
+              isCompact ? 10 : 12,
+            ),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                value,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                style: TextStyle(
+                  color: valueColor,
+                  fontWeight: FontWeight.w800,
+                  fontSize: isCompact ? 20 : 24,
+                  height: 1.15,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
