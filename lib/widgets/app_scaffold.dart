@@ -19,7 +19,6 @@ class _AppScaffoldState extends State<AppScaffold> {
   @override
   void initState() {
     super.initState();
-    // Listen for session invalidation (another device logged in)
     SupabaseService.instance.onSessionInvalidated = () {
       if (!mounted) return;
       context.go(AppRoutes.initial);
@@ -28,12 +27,10 @@ class _AppScaffoldState extends State<AppScaffold> {
 
   @override
   void dispose() {
-    // Clear the callback when scaffold is disposed
     SupabaseService.instance.onSessionInvalidated = null;
     super.dispose();
   }
 
-  /// Nav bar height by viewport — must stay in sync with AppNavigation._navHeight
   static double _navBarHeight(BuildContext context) {
     if (kIsWeb) {
       final width = MediaQuery.of(context).size.width;
@@ -50,13 +47,6 @@ class _AppScaffoldState extends State<AppScaffold> {
     final isCompactWeb = isWeb && mq.size.width < 600;
 
     if (isCompactWeb) {
-      // ── MOBILE WEB: three-area fixed layout ──────────────────────────────
-      //
-      // Top spacer reserves clearance for mobile browser chrome / status bar.
-      // Middle Expanded region scrolls independently with bottom clearance
-      // equal to the nav bar height plus bottom safe area.
-      // Bottom AppNavigation renders once and applies safeBottom internally.
-
       final navH = _navBarHeight(context);
       final safeTop = mq.viewPadding.top > 0
           ? mq.viewPadding.top
@@ -71,10 +61,7 @@ class _AppScaffoldState extends State<AppScaffold> {
         body: SizedBox.expand(
           child: Column(
             children: [
-              // ── TOP SAFE-AREA SPACER ─────────────────────────────────────
               if (safeTop > 0) SizedBox(height: safeTop),
-
-              // ── MIDDLE: scrollable / active route area ───────────────────
               Expanded(
                 child: MediaQuery(
                   data: mq.copyWith(
@@ -91,8 +78,6 @@ class _AppScaffoldState extends State<AppScaffold> {
                   child: WatermarkBackground(child: widget.navigationShell),
                 ),
               ),
-
-              // ── BOTTOM NAV: pinned at bottom, handles safeBottom once ────
               AppNavigation(navigationShell: widget.navigationShell),
             ],
           ),
@@ -100,7 +85,6 @@ class _AppScaffoldState extends State<AppScaffold> {
       );
     }
 
-    // ── NATIVE MOBILE / TABLET / DESKTOP LAYOUT ──────────────────────────
     return Scaffold(
       resizeToAvoidBottomInset: true,
       body: SafeArea(
