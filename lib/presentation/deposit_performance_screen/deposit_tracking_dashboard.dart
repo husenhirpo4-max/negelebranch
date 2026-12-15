@@ -43,25 +43,26 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
   bool _capturing = false;
   String? _error;
   Map<String, dynamic> _ref = {};
-  List<Map<String, dynamic>> _all = [];
+  List> _all = [];
 
   String? _branch; // selected branch (single authorized branch for managers)
   String? _employee; // employee key = Employee ID|Branch; null = all employees
 
-  List<Map<String, dynamic>> _customers = [];
+  List> _customers = [];
   Map<String, dynamic> _customerReport = {};
   bool _customersLoading = false;
   String? _customerError;
   String _customerMatchedBy = '';
 
   // Live view of the customer table (after the user's filters + sorting).
-  // The screenshot uses this so it matches exactly what is on screen.
-  List<Map<String, dynamic>> _customerView = [];
+  // Both the screenshot and selection-based CSV export use this so it matches
+  // the exact rows currently selected/filtered on screen.
+  List> _customerView = [];
   String _customerViewNote = '';
 
   // Every customer record of the active report (branch-restricted by the
   // server). Source of truth for the selectable 4th KPI metric.
-  List<Map<String, dynamic>> _allCustomers = [];
+  List> _allCustomers = [];
 
   @override
   void initState() {
@@ -160,8 +161,8 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
         _svc.activeReportOverviewFull(),
       ]);
       if (!mounted) return;
-      final rows = List<Map<String, dynamic>>.from(
-        results[1] as List<Map<String, dynamic>>,
+      final rows = List>.from(
+        results[1] as List>,
       );
       // Employees present in the customer file but missing from the published
       // overview (e.g. unmatched summary row) are appended, never duplicated.
@@ -212,12 +213,12 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
     }
   }
 
-  List<Map<String, dynamic>> get _rows => _employee == null
+  List> get _rows => _employee == null
       ? _all
       : _all.where((r) => _keyOf(r) == _employee).toList();
 
   // ── Aggregates (null-aware: missing values are skipped, never zero) ──────
-  Money? _sum(List<Map<String, dynamic>> rows, String key) {
+  Money? _sum(List> rows, String key) {
     Money? total;
     for (final r in rows) {
       final m = Money.fromJson(r[key]);
@@ -227,7 +228,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
     return total;
   }
 
-  int? _sumMapped(List<Map<String, dynamic>> rows) {
+  int? _sumMapped(List> rows) {
     int? total;
     for (final r in rows) {
       final v = r['mapped_accounts_count'];
@@ -239,18 +240,18 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
   }
 
   /// Removes repeated source rows for the same employee (Employee ID + Branch).
-  List<Map<String, dynamic>> _uniqueByEmployee(
-    List<Map<String, dynamic>> rows,
+  List> _uniqueByEmployee(
+    List> rows,
   ) {
     final seen = <String>{};
-    final out = <Map<String, dynamic>>[];
+    final out = >[];
     for (final r in rows) {
       if (seen.add(_keyOf(r))) out.add(r);
     }
     return out;
   }
 
-  String _avgMapped(List<Map<String, dynamic>> rows) {
+  String _avgMapped(List> rows) {
     var n = 0;
     var t = 0;
     for (final r in rows) {
@@ -286,7 +287,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
 
   /// Customer-level records in scope of the current Employee filter, with
   /// repeated source rows removed (same employee + account + customer).
-  List<Map<String, dynamic>> _scopedCustomers() {
+  List> _scopedCustomers() {
     final ids = _uniqueByEmployee(_rows)
         .map(
           (r) => (r['employee_staff_id'] ?? '').toString().trim().toUpperCase(),
@@ -294,7 +295,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
         .where((s) => s.isNotEmpty)
         .toSet();
     final seen = <String>{};
-    final out = <Map<String, dynamic>>[];
+    final out = >[];
     for (final c in _allCustomers) {
       final eid = (c['employee_staff_id'] ?? '')
           .toString()
@@ -312,7 +313,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
 
   /// Title + value (+ negative flag) of the selectable metric card.
   ({String caption, String value, bool negative}) _metricCard(
-    List<Map<String, dynamic>> rows,
+    List> rows,
   ) {
     final cust = _scopedCustomers();
     final useCust = cust.isNotEmpty;
@@ -416,9 +417,9 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
       ].reduce((a, b) => a > b ? a : b);
 
       final custRows = _employee == null
-          ? const <Map<String, dynamic>>[]
-          : List<Map<String, dynamic>>.from(_customerView);
-      final chunks = <List<Map<String, dynamic>>>[];
+          ? const >[]
+          : List>.from(_customerView);
+      final chunks = <List>>[];
       for (var i = 0; i < custRows.length; i += _captureChunk) {
         final end = (i + _captureChunk > custRows.length)
             ? custRows.length
@@ -843,9 +844,77 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
   }
 
   Future<void> _exportCsv() async {
-    final rows = _uniqueByEmployee(_rows);
-    if (rows.isEmpty) return;
+    final hasCustomerSelection = _employee != null && _customerView.isNotEmpty;
     try {
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      if (hasCustomerSelection) {
+        final rows = _customerView;
+        const head = [
+          'Customer Name',
+          'Account Number',
+          'Deposit Today',
+          'June 30 Balance',
+          'Difference vs June 30',
+          'Employee ID',
+          'Employee Name',
+          'Branch',
+        ];
+        final sb = StringBuffer('\uFEFF${head.map(_csvCell).join(',')}\r\n');
+        for (final r in rows) {
+          final custName =
+              r['customer_name'] ?? r['account_holder'] ?? r['name'] ?? '';
+          final acctNo =
+              r['account_number'] ?? r['acct_no'] ?? r['account_no'] ?? '';
+          final depToday =
+              r['deposit_today'] ??
+              r['deposit_balance'] ??
+              r['current_balance'] ??
+              '';
+          final june30 = r['june30_balance'] ?? r['baseline_balance'] ?? '';
+          final diff = r['diff_vs_june30'] ??
+              depDifference(depToday, june30, r['difference'])
+                  ?.format(signed: true) ??
+              '';
+          final empId = r['employee_staff_id'] ?? r['staff_id'] ?? '';
+          final empName = r['employee_name'] ?? r['employee_username'] ?? '';
+          final br = r['branch_raw'] ?? _branch ?? '';
+
+          sb.write(
+            '${[
+              custName,
+              acctNo,
+              depToday,
+              june30,
+              diff,
+              empId,
+              empName,
+              br,
+            ].map(_csvCell).join(',')}\r\n',
+          );
+        }
+
+        await depSaveFile(
+          Uint8List.fromList(utf8.encode(sb.toString())),
+          'AIB_Deposit_Selected_Customers_$stamp.csv',
+          'text/csv',
+        );
+        if (mounted) {
+          depSnack(context, 'Exported ${rows.length} selected customer rows.');
+        }
+        return;
+      }
+
+      final rows = _uniqueByEmployee(_rows);
+      if (rows.isEmpty) {
+        if (mounted) {
+          depSnack(
+            context,
+            'No rows in current selection to export.',
+            error: true,
+          );
+        }
+        return;
+      }
       const head = [
         'Employee ID',
         'Employee Name',
@@ -868,22 +937,23 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
         'month_end_balance',
         'target_plan',
       ];
-      final sb = StringBuffer('\\uFEFF${head.map(_csvCell).join(',')}\r\n');
+      final sb = StringBuffer('\uFEFF${head.map(_csvCell).join(',')}\r\n');
       for (final r in rows) {
         sb.write(
           '${keys.map((k) => _csvCell(k == 'employee_name' ? (r[k] ?? r['employee_username']) : r[k])).join(',')}\r\n',
         );
       }
-      final stamp = DateTime.now().millisecondsSinceEpoch;
       await depSaveFile(
         Uint8List.fromList(utf8.encode(sb.toString())),
         'AIB_Deposit_Employees_$stamp.csv',
         'text/csv',
       );
-      if (mounted) depSnack(context, 'Employee table exported.');
-    } catch (_) {
       if (mounted) {
-        depSnack(context, 'Export failed. Please try again.', error: true);
+        depSnack(context, 'Exported ${rows.length} employee rows.');
+      }
+    } catch (e) {
+      if (mounted) {
+        depSnack(context, 'Export failed: $e', error: true);
       }
     }
   }
@@ -1391,7 +1461,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
   );
 
   // ── KPI cards ────────────────────────────────────────────────────────────
-  Widget _kpis(List<Map<String, dynamic>> rows, String cur, double w) {
+  Widget _kpis(List> rows, String cur, double w) {
     final dep = _sum(rows, 'deposit_balance');
     final mapped = _sumMapped(rows);
     final net = _sum(rows, 'diff_vs_june30');
@@ -1443,7 +1513,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
   );
 
   // ── Table card ───────────────────────────────────────────────────────────
-  Widget _tableCard(List<Map<String, dynamic>> rows, bool forCapture) {
+  Widget _tableCard(List> rows, bool forCapture) {
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
