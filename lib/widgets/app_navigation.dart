@@ -273,8 +273,11 @@ class _AppNavigationState extends State<AppNavigation> {
 
     final navHeight = _navHeight(context);
     final itemWidth = _itemWidth(context);
-    final isCompactWeb = kIsWeb && MediaQuery.of(context).size.width < 600;
-    final safeBottom = MediaQuery.of(context).padding.bottom;
+    final mq = MediaQuery.of(context);
+    final isCompactWeb = kIsWeb && mq.size.width < 600;
+    final safeBottom = mq.viewPadding.bottom > 0
+        ? mq.viewPadding.bottom
+        : mq.padding.bottom;
 
     if (_isReorderMode && isManager) {
       return _buildReorderBar(
@@ -289,6 +292,7 @@ class _AppNavigationState extends State<AppNavigation> {
     }
 
     return Container(
+      width: double.infinity,
       decoration: BoxDecoration(
         color: AppTheme.primary,
         boxShadow: [
@@ -304,6 +308,7 @@ class _AppNavigationState extends State<AppNavigation> {
               padding: EdgeInsets.only(bottom: safeBottom),
               child: SizedBox(
                 height: navHeight,
+                width: double.infinity,
                 child: _buildScrollRow(
                   visibleTabs,
                   navHeight,
@@ -319,6 +324,7 @@ class _AppNavigationState extends State<AppNavigation> {
               top: false,
               child: SizedBox(
                 height: navHeight,
+                width: double.infinity,
                 child: _buildScrollRow(
                   visibleTabs,
                   navHeight,
@@ -347,6 +353,7 @@ class _AppNavigationState extends State<AppNavigation> {
     return StatefulBuilder(
       builder: (ctx, setReorderState) {
         return Container(
+          width: double.infinity,
           decoration: BoxDecoration(
             color: AppTheme.primary,
             boxShadow: [
@@ -357,142 +364,145 @@ class _AppNavigationState extends State<AppNavigation> {
               ),
             ],
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                color: Colors.black.withAlpha(40),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 4,
-                ),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.drag_indicator_rounded,
-                      color: Colors.white70,
-                      size: 14,
-                    ),
-                    const SizedBox(width: 6),
-                    const Expanded(
-                      child: Text(
-                        'Drag to reorder menu items',
-                        style: TextStyle(
-                          color: Colors.white70,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w500,
-                        ),
+          child: Padding(
+            padding: EdgeInsets.only(bottom: isCompactWeb ? safeBottom : 0),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  color: Colors.black.withAlpha(40),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 4,
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.drag_indicator_rounded,
+                        color: Colors.white70,
+                        size: 14,
                       ),
-                    ),
-                    if (_isSavingOrder)
-                      const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    else ...[
-                      GestureDetector(
-                        onTap: () => setState(() => _isReorderMode = false),
-                        child: const Text(
-                          'Cancel',
+                      const SizedBox(width: 6),
+                      const Expanded(
+                        child: Text(
+                          'Drag to reorder menu items',
                           style: TextStyle(
                             color: Colors.white70,
                             fontSize: 11,
-                            fontWeight: FontWeight.w600,
+                            fontWeight: FontWeight.w500,
                           ),
                         ),
                       ),
-                      const SizedBox(width: 12),
-                      GestureDetector(
-                        onTap: () => _saveMenuOrder(reorderList),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 3,
+                      if (_isSavingOrder)
+                        const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
                           ),
-                          decoration: BoxDecoration(
-                            color: AppTheme.accent,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
+                        )
+                      else ...[
+                        GestureDetector(
+                          onTap: () => setState(() => _isReorderMode = false),
                           child: const Text(
-                            'Save Order',
+                            'Cancel',
                             style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              SizedBox(
-                height: navHeight,
-                child: ReorderableListView.builder(
-                  scrollDirection: Axis.horizontal,
-                  buildDefaultDragHandles: false,
-                  itemCount: reorderList.length,
-                  onReorder: (oldIndex, newIndex) {
-                    setReorderState(() {
-                      if (newIndex > oldIndex) newIndex--;
-                      final item = reorderList.removeAt(oldIndex);
-                      reorderList.insert(newIndex, item);
-                    });
-                  },
-                  itemBuilder: (ctx, index) {
-                    final tab = reorderList[index];
-                    return ReorderableDragStartListener(
-                      key: ValueKey(tab.branchIndex),
-                      index: index,
-                      child: Container(
-                        width: itemWidth,
-                        height: navHeight,
-                        decoration: BoxDecoration(
-                          border: Border(
-                            right: BorderSide(
-                              color: Colors.white.withAlpha(30),
-                              width: 0.5,
-                            ),
-                          ),
-                        ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(
-                              tab.icon,
                               color: Colors.white70,
-                              size: isCompactWeb ? 19.0 : 22.0,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
                             ),
-                            SizedBox(height: isCompactWeb ? 2.0 : 3.0),
-                            Text(
-                              tab.label,
-                              style: TextStyle(
-                                color: Colors.white70,
-                                fontSize: isCompactWeb ? 8.5 : 9.5,
-                                fontWeight: FontWeight.w400,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            const SizedBox(height: 2),
-                            Icon(
-                              Icons.drag_handle_rounded,
-                              color: Colors.white38,
-                              size: 12,
-                            ),
-                          ],
+                          ),
                         ),
-                      ),
-                    );
-                  },
+                        const SizedBox(width: 12),
+                        GestureDetector(
+                          onTap: () => _saveMenuOrder(reorderList),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppTheme.accent,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Text(
+                              'Save Order',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
-              ),
-            ],
+                SizedBox(
+                  height: navHeight,
+                  child: ReorderableListView.builder(
+                    scrollDirection: Axis.horizontal,
+                    buildDefaultDragHandles: false,
+                    itemCount: reorderList.length,
+                    onReorder: (oldIndex, newIndex) {
+                      setReorderState(() {
+                        if (newIndex > oldIndex) newIndex--;
+                        final item = reorderList.removeAt(oldIndex);
+                        reorderList.insert(newIndex, item);
+                      });
+                    },
+                    itemBuilder: (ctx, index) {
+                      final tab = reorderList[index];
+                      return ReorderableDragStartListener(
+                        key: ValueKey(tab.branchIndex),
+                        index: index,
+                        child: Container(
+                          width: itemWidth,
+                          height: navHeight,
+                          decoration: BoxDecoration(
+                            border: Border(
+                              right: BorderSide(
+                                color: Colors.white.withAlpha(30),
+                                width: 0.5,
+                              ),
+                            ),
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                tab.icon,
+                                color: Colors.white70,
+                                size: isCompactWeb ? 19.0 : 22.0,
+                              ),
+                              SizedBox(height: isCompactWeb ? 2.0 : 3.0),
+                              Text(
+                                tab.label,
+                                style: TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: isCompactWeb ? 8.5 : 9.5,
+                                  fontWeight: FontWeight.w400,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              const SizedBox(height: 2),
+                              Icon(
+                                Icons.drag_handle_rounded,
+                                color: Colors.white38,
+                                size: 12,
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
           ),
         );
       },
@@ -633,209 +643,5 @@ class _NoGlowScrollBehavior extends ScrollBehavior {
     ScrollableDetails details,
   ) {
     return child;
-  }
-}
-
-class _BranchMgmtNavItem extends StatelessWidget {
-  final VoidCallback onTap;
-  final double navHeight;
-  final double itemWidth;
-  final bool isCompact;
-  const _BranchMgmtNavItem({
-    required this.onTap,
-    required this.navHeight,
-    required this.itemWidth,
-    required this.isCompact,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final iconSize = isCompact ? 19.0 : 22.0;
-    final labelSize = isCompact ? 8.5 : 9.5;
-    final spacing = isCompact ? 2.0 : 3.0;
-
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        width: itemWidth,
-        height: navHeight,
-        color: Colors.transparent,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.account_balance_rounded,
-              color: const Color(0xFFB0BEC5),
-              size: iconSize,
-            ),
-            SizedBox(height: spacing),
-            Text(
-              'Branches',
-              style: TextStyle(
-                color: const Color(0xFFB0BEC5),
-                fontSize: labelSize,
-                fontWeight: FontWeight.w400,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ActionNavItem extends StatelessWidget {
-  final VoidCallback onTap;
-  final double navHeight;
-  final double itemWidth;
-  final bool isCompact;
-  const _ActionNavItem({
-    required this.onTap,
-    required this.navHeight,
-    required this.itemWidth,
-    required this.isCompact,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final iconSize = isCompact ? 19.0 : 22.0;
-    final labelSize = isCompact ? 8.5 : 9.5;
-    final spacing = isCompact ? 2.0 : 3.0;
-
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        width: itemWidth,
-        height: navHeight,
-        color: Colors.transparent,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.admin_panel_settings_rounded,
-              color: const Color(0xFFB0BEC5),
-              size: iconSize,
-            ),
-            SizedBox(height: spacing),
-            Text(
-              'Action',
-              style: TextStyle(
-                color: const Color(0xFFB0BEC5),
-                fontSize: labelSize,
-                fontWeight: FontWeight.w400,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _InfoNavItem extends StatelessWidget {
-  final VoidCallback onTap;
-  final double navHeight;
-  final double itemWidth;
-  final bool isCompact;
-  const _InfoNavItem({
-    required this.onTap,
-    required this.navHeight,
-    required this.itemWidth,
-    required this.isCompact,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final iconSize = isCompact ? 19.0 : 22.0;
-    final labelSize = isCompact ? 8.5 : 9.5;
-    final spacing = isCompact ? 2.0 : 3.0;
-
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        width: itemWidth,
-        height: navHeight,
-        color: Colors.transparent,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.folder_special_rounded,
-              color: const Color(0xFFB0BEC5),
-              size: iconSize,
-            ),
-            SizedBox(height: spacing),
-            Text(
-              'Info',
-              style: TextStyle(
-                color: const Color(0xFFB0BEC5),
-                fontSize: labelSize,
-                fontWeight: FontWeight.w400,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ActivityMgmtNavItem extends StatelessWidget {
-  final VoidCallback onTap;
-  final double navHeight;
-  final double itemWidth;
-  final bool isCompact;
-  const _ActivityMgmtNavItem({
-    required this.onTap,
-    required this.navHeight,
-    required this.itemWidth,
-    required this.isCompact,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final iconSize = isCompact ? 19.0 : 22.0;
-    final labelSize = isCompact ? 8.5 : 9.5;
-    final spacing = isCompact ? 2.0 : 3.0;
-
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Container(
-        width: itemWidth,
-        height: navHeight,
-        color: Colors.transparent,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.category_rounded,
-              color: const Color(0xFFB0BEC5),
-              size: iconSize,
-            ),
-            SizedBox(height: spacing),
-            Text(
-              'Activities',
-              style: TextStyle(
-                color: const Color(0xFFB0BEC5),
-                fontSize: labelSize,
-                fontWeight: FontWeight.w400,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
-        ),
-      ),
-    );
   }
 }
