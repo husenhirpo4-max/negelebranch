@@ -21,6 +21,9 @@ import './deposit_employee_customers_table.dart';
 import './deposit_table.dart';
 import './deposit_ui.dart';
 
+typedef RowMap = Map<String, dynamic>;
+typedef RowList = List<RowMap>;
+
 const Color kAibOrange = DepColors.orange;
 const Color kAibBlue = DepColors.navy;
 
@@ -42,14 +45,14 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
   bool _loading = true;
   bool _capturing = false;
   String? _error;
-  Map<String, dynamic> _ref = {};
-  List> _all = [];
+  RowMap _ref = {};
+  RowList _all = [];
 
   String? _branch; // selected branch (single authorized branch for managers)
   String? _employee; // employee key = Employee ID|Branch; null = all employees
 
-  List> _customers = [];
-  Map<String, dynamic> _customerReport = {};
+  RowList _customers = [];
+  RowMap _customerReport = {};
   bool _customersLoading = false;
   String? _customerError;
   String _customerMatchedBy = '';
@@ -57,12 +60,12 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
   // Live view of the customer table (after the user's filters + sorting).
   // Both the screenshot and selection-based CSV export use this so it matches
   // the exact rows currently selected/filtered on screen.
-  List> _customerView = [];
+  RowList _customerView = [];
   String _customerViewNote = '';
 
   // Every customer record of the active report (branch-restricted by the
   // server). Source of truth for the selectable 4th KPI metric.
-  List> _allCustomers = [];
+  RowList _allCustomers = [];
 
   @override
   void initState() {
@@ -71,7 +74,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
   }
 
   /// Stable key from the report row: Employee ID + Branch (never name alone).
-  static String _keyOf(Map<String, dynamic> r) {
+  static String _keyOf(RowMap r) {
     final id = (r['employee_staff_id'] ?? '').toString().trim().toUpperCase();
     final br = (r['branch_raw'] ?? '').toString().trim().toUpperCase();
     if (id.isEmpty) {
@@ -80,10 +83,22 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
     return '$id|$br';
   }
 
-  List> _asTypedRows(List<dynamic> source) => [
-    for (final raw in source)
-      if (raw is Map) Map<String, dynamic>.from(raw),
-  ];
+  RowList _asTypedRows(List<dynamic> source) {
+    final out = <RowMap>[];
+    for (final raw in source) {
+      if (raw is Map) {
+        out.add(RowMap.from(raw));
+      }
+    }
+    return out;
+  }
+
+  RowMap _asTypedMap(dynamic raw) {
+    if (raw is Map) {
+      return RowMap.from(raw);
+    }
+    return <String, dynamic>{};
+  }
 
   Future<void> _loadCustomers() async {
     final key = _employee;
@@ -122,9 +137,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
       setState(() {
         _customers = list;
         _customerMatchedBy = (res['matched_by'] ?? '').toString();
-        _customerReport = Map<String, dynamic>.from(
-          (res['report'] as Map?) ?? const {},
-        );
+        _customerReport = _asTypedMap(res['report']);
         _customersLoading = false;
       });
     } catch (e) {
@@ -163,7 +176,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
       final rows = _asTypedRows((results[1] as List?) ?? const []);
       try {
         final extra = await _svc.overviewMissingEmployees();
-        String idOnly(Map<String, dynamic> r) {
+        String idOnly(RowMap r) {
           final id = (r['employee_staff_id'] ?? '')
               .toString()
               .replaceAll(RegExp(r'[^A-Za-z0-9]'), '')
@@ -179,7 +192,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
         final have = rows.map(idOnly).toSet();
         for (final raw in extra) {
           if (raw is Map) {
-            final e = Map<String, dynamic>.from(raw);
+            final e = RowMap.from(raw);
             if (have.add(idOnly(e))) rows.add(e);
           }
         }
@@ -189,9 +202,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
       if (!mounted) return;
       final branchName = SupabaseService.instance.currentUser?.branch ?? '';
       setState(() {
-        _ref = results[0] is Map
-            ? Map<String, dynamic>.from(results[0] as Map)
-            : <String, dynamic>{};
+        _ref = _asTypedMap(results[0]);
         _all = rows;
         _branch ??= branchName.isEmpty ? null : branchName;
         if (_employee != null && !rows.any((r) => _keyOf(r) == _employee)) {
@@ -210,12 +221,11 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
     }
   }
 
-  List> get _rows => _employee == null
-      ? _all
-      : _all.where((r) => _keyOf(r) == _employee).toList();
+  RowList get _rows =>
+      _employee == null ? _all : _all.where((r) => _keyOf(r) == _employee).toList();
 
   // ── Aggregates (null-aware: missing values are skipped, never zero) ──────
-  Money? _sum(List> rows, String key) {
+  Money? _sum(RowList rows, String key) {
     Money? total;
     for (final r in rows) {
       final m = Money.fromJson(r[key]);
@@ -225,7 +235,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
     return total;
   }
 
-  int? _sumMapped(List> rows) {
+  int? _sumMapped(RowList rows) {
     int? total;
     for (final r in rows) {
       final v = r['mapped_accounts_count'];
@@ -237,18 +247,16 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
   }
 
   /// Removes repeated source rows for the same employee (Employee ID + Branch).
-  List> _uniqueByEmployee(
-    List> rows,
-  ) {
+  RowList _uniqueByEmployee(RowList rows) {
     final seen = <String>{};
-    final out = >[];
+    final out = <RowMap>[];
     for (final r in rows) {
       if (seen.add(_keyOf(r))) out.add(r);
     }
     return out;
   }
 
-  String _avgMapped(List> rows) {
+  String _avgMapped(RowList rows) {
     var n = 0;
     var t = 0;
     for (final r in rows) {
@@ -284,7 +292,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
 
   /// Customer-level records in scope of the current Employee filter, with
   /// repeated source rows removed (same employee + account + customer).
-  List> _scopedCustomers() {
+  RowList _scopedCustomers() {
     final ids = _uniqueByEmployee(_rows)
         .map(
           (r) => (r['employee_staff_id'] ?? '').toString().trim().toUpperCase(),
@@ -292,7 +300,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
         .where((s) => s.isNotEmpty)
         .toSet();
     final seen = <String>{};
-    final out = >[];
+    final out = <RowMap>[];
     for (final c in _allCustomers) {
       final eid = (c['employee_staff_id'] ?? '')
           .toString()
@@ -308,9 +316,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
   }
 
   /// Title + value (+ negative flag) of the selectable metric card.
-  ({String caption, String value, bool negative}) _metricCard(
-    List> rows,
-  ) {
+  ({String caption, String value, bool negative}) _metricCard(RowList rows) {
     final cust = _scopedCustomers();
     final useCust = cust.isNotEmpty;
     final uniq = _uniqueByEmployee(rows);
@@ -321,11 +327,12 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
     ({String caption, String value, bool negative}) money(
       String caption,
       Money? m,
-    ) => (
-      caption: caption,
-      value: m?.format() ?? depNA,
-      negative: m?.isNegative ?? false,
-    );
+    ) =>
+        (
+          caption: caption,
+          value: m?.format() ?? depNA,
+          negative: m?.isNegative ?? false,
+        );
 
     switch (_metric) {
       case _mYday:
@@ -404,10 +411,8 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
         1400.0,
       ].reduce((a, b) => a > b ? a : b);
 
-      final custRows = _employee == null
-          ? const >[]
-          : List>.from(_customerView);
-      final chunks = <List>>[];
+      final custRows = _employee == null ? <RowMap>[] : RowList.from(_customerView);
+      final chunks = <RowList>[];
       for (var i = 0; i < custRows.length; i += _captureChunk) {
         final end = (i + _captureChunk > custRows.length)
             ? custRows.length
@@ -958,7 +963,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
           ..sort((a, b) => b.d!.approx.compareTo(a.d!.approx));
     final up = withDiff.where((e) => !e.d!.isNegative && !e.d!.isZero).length;
     final down = withDiff.where((e) => e.d!.isNegative).length;
-    String nm(Map<String, dynamic> r) =>
+    String nm(RowMap r) =>
         (r['employee_name'] ?? r['employee_username'] ?? '').toString();
 
     Widget line(String label, String value, {Color? color}) => Padding(
@@ -1410,7 +1415,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
           rows: _customers,
           scopeLabel: _scopeLabel(),
           reportLabel: _reportLabel(),
-          onViewChanged: (v) => _customerView = v,
+          onViewChanged: (v) => _customerView = _asTypedRows(v),
           onViewNote: (n) => _customerViewNote = n,
         ),
       ],
@@ -1450,7 +1455,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
   );
 
   // ── KPI cards ────────────────────────────────────────────────────────────
-  Widget _kpis(List> rows, String cur, double w) {
+  Widget _kpis(RowList rows, String cur, double w) {
     final dep = _sum(rows, 'deposit_balance');
     final mapped = _sumMapped(rows);
     final net = _sum(rows, 'diff_vs_june30');
@@ -1502,7 +1507,7 @@ class _DepositTrackingDashboardState extends State<DepositTrackingDashboard> {
   );
 
   // ── Table card ───────────────────────────────────────────────────────────
-  Widget _tableCard(List> rows, bool forCapture) {
+  Widget _tableCard(RowList rows, bool forCapture) {
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
