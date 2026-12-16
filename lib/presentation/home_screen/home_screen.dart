@@ -996,8 +996,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         );
                       }
 
-                      // My Request removed for all users
-
                       return items;
                     },
                     onSelected: (value) {
@@ -1297,7 +1295,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         letter['created_by_name']?.toString() ?? 'Branch Manager';
     final content = letter['letter_content']?.toString() ?? '';
     final isRead = letter['is_read'] as bool? ?? false;
-    final letterId = letter['id']?.toString() ?? '';
 
     String dateStr = '';
     try {
@@ -1532,7 +1529,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Widget _buildManagerContent(ThemeData theme) {
-    final submitted = (_todayKpi['total_staff_submitted'] ?? 0) as int;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1637,10 +1633,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         // More menu section below Quick Access
         _buildMoreMenuSection(theme),
         const SizedBox(height: 16),
-        // Report Management section — hidden (accessible via More menu above)
-        // _sectionHeader(theme, 'Report Management'),
-        // const SizedBox(height: 10),
-        // _reportNavCard(...) — removed from front page, available via More ▾
         _buildDeveloperBadge(theme),
         const SizedBox(height: 12),
         _buildAwashLogoCard(),
@@ -1837,7 +1829,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   String _fmtDisplay(dynamic v) {
     final d = (v ?? 0).toDouble();
-    // Use full number with thousands separators for readability
     final bool hasDec = (d - d.truncateToDouble()).abs() >= 0.005;
     final String raw = hasDec ? d.toStringAsFixed(2) : d.truncate().toString();
     final parts = raw.split('.');
@@ -1853,10 +1844,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return '$prefix${buffer.toString()}$decPart';
   }
 
-  // Keep _fmt for backward compat
   String _fmt(dynamic v) => _fmtDisplay(v);
 
-  /// Helper: builds a row item for the More ▾ popup menu
   Widget _moreMenuItem(IconData icon, String label, Color color) {
     return Row(
       children: [
@@ -1951,7 +1940,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   List<_MenuItem> _buildMoreMenuItems() {
     final items = <_MenuItem>[];
 
-    // Report Management — managers/directors/superadmin/area manager
     if (_isManagerOrDirector || _isAreaManager) {
       items.add(
         _MenuItem(
@@ -1963,7 +1951,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
     }
 
-    // Password Activity — managers/directors/superadmin/area manager
     if (_isManagerOrDirector || _isAreaManager) {
       items.add(
         _MenuItem(
@@ -1975,7 +1962,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
     }
 
-    // Task Assignment Report — managers/directors/area managers/task creators
     if (_isManagerOrDirector || _isAreaManager || _canCreateTasks) {
       items.add(
         _MenuItem(
@@ -1987,7 +1973,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
     }
 
-    // Performer Ranking Report — managers/directors/area managers
     if (_isManagerOrDirector || _isAreaManager) {
       items.add(
         _MenuItem(
@@ -1999,7 +1984,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
     }
 
-    // Comparison — Plan → Comparison (managers/directors/area managers/superadmin)
     if (_isManagerOrDirector || _isAreaManager) {
       items.add(
         _MenuItem(
@@ -2011,7 +1995,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
     }
 
-    // Business Card — authorized managers
     if (_isManagerOrDirector || _isAreaManager) {
       items.add(
         _MenuItem(
@@ -2023,7 +2006,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
     }
 
-    // App Version Management — hussienh only
     if (_isHussienh) {
       items.add(
         _MenuItem(
@@ -2035,7 +2017,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
     }
 
-    // Ekub Report — hussienh only
     if (_isHussienh) {
       items.add(
         _MenuItem(
@@ -2047,7 +2028,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
     }
 
-    // Daily Notes & Reminders — branch managers (not area/director)
     if (_isManagerOrDirector && !_isAreaManager && !_isDirector) {
       items.add(
         _MenuItem(
@@ -2058,8 +2038,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ),
       );
     }
-
-    // My Request removed for all users
 
     return items;
   }
@@ -2115,7 +2093,6 @@ class _QuickAccessDropdownState extends State<_QuickAccessDropdown>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Header / trigger button
         GestureDetector(
           onTap: _toggleExpanded,
           child: Container(
@@ -2184,7 +2161,6 @@ class _QuickAccessDropdownState extends State<_QuickAccessDropdown>
             ),
           ),
         ),
-        // Expandable grid
         SizeTransition(
           sizeFactor: _expandAnimation,
           child: Container(
@@ -2203,7 +2179,6 @@ class _QuickAccessDropdownState extends State<_QuickAccessDropdown>
             ),
             child: Column(
               children: [
-                // Grid of items
                 Padding(
                   padding: const EdgeInsets.all(12),
                   child: GridView.builder(
@@ -2229,7 +2204,6 @@ class _QuickAccessDropdownState extends State<_QuickAccessDropdown>
                     },
                   ),
                 ),
-                // Close button
                 GestureDetector(
                   onTap: _toggleExpanded,
                   child: Container(
@@ -2336,4 +2310,192 @@ class _MoreMenuDropdownState extends State<_MoreMenuDropdown>
   void initState() {
     super.initState();
     _animController = AnimationController(
-      vs
+      vsync: this,
+      duration: const Duration(milliseconds: 250),
+    );
+    _expandAnimation = CurvedAnimation(
+      parent: _animController,
+      curve: Curves.easeInOut,
+    );
+  }
+
+  @override
+  void dispose() {
+    _animController.dispose();
+    super.dispose();
+  }
+
+  void _toggleExpanded() {
+    setState(() => _isExpanded = !_isExpanded);
+    if (_isExpanded) {
+      _animController.forward();
+    } else {
+      _animController.reverse();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        GestureDetector(
+          onTap: _toggleExpanded,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [Color(0xFF1A2E6B), AppTheme.primary],
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+              ),
+              borderRadius: BorderRadius.circular(12),
+              boxShadow: [
+                BoxShadow(
+                  color: AppTheme.primaryDark.withAlpha(60),
+                  blurRadius: 8,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+            ),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withAlpha(30),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Icon(
+                    Icons.more_horiz_rounded,
+                    color: Colors.white,
+                    size: 18,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'More',
+                        style: widget.theme.textTheme.titleSmall?.copyWith(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        '${widget.items.length} additional features',
+                        style: widget.theme.textTheme.bodySmall?.copyWith(
+                          color: Colors.white.withAlpha(200),
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                AnimatedRotation(
+                  turns: _isExpanded ? 0.5 : 0,
+                  duration: const Duration(milliseconds: 250),
+                  child: const Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    color: Colors.white,
+                    size: 22,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        SizeTransition(
+          sizeFactor: _expandAnimation,
+          child: Container(
+            margin: const EdgeInsets.only(top: 4),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppTheme.primary.withAlpha(40)),
+              boxShadow: [
+                BoxShadow(
+                  color: AppTheme.cardShadowColor,
+                  blurRadius: 8,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+            ),
+            child: Column(
+              children: [
+                ...widget.items.asMap().entries.map((entry) {
+                  final index = entry.key;
+                  final item = entry.value;
+                  final isLast = index == widget.items.length - 1;
+                  return Column(
+                    children: [
+                      InkWell(
+                        onTap: () {
+                          _toggleExpanded();
+                          item.onTap();
+                        },
+                        borderRadius: BorderRadius.circular(8),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 38,
+                                height: 38,
+                                decoration: BoxDecoration(
+                                  color: item.color.withAlpha(20),
+                                  borderRadius: BorderRadius.circular(9),
+                                  border: Border.all(
+                                    color: item.color.withAlpha(60),
+                                    width: 1,
+                                  ),
+                                ),
+                                child: Icon(
+                                  item.icon,
+                                  color: item.color,
+                                  size: 20,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  item.label,
+                                  style: widget.theme.textTheme.bodyMedium
+                                      ?.copyWith(
+                                        fontWeight: FontWeight.w600,
+                                        color: AppTheme.textPrimary,
+                                      ),
+                                ),
+                              ),
+                              Icon(
+                                Icons.chevron_right_rounded,
+                                color: item.color.withAlpha(160),
+                                size: 18,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (!isLast)
+                        Divider(
+                          height: 1,
+                          indent: 66,
+                          endIndent: 16,
+                          color: AppTheme.primary.withAlpha(20),
+                        ),
+                    ],
+                  );
+                }),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
