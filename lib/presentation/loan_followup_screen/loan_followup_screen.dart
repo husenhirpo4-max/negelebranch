@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:typed_data';
@@ -13,12 +14,149 @@ import 'package:intl/intl.dart';
 import 'package:web/web.dart' as web;
 
 class _LoanPersistenceStore {
-  static String? _savedJson;
+  static const String _dbName = 'AwashLoanFollowupDB';
+  static const String _storeName = 'loanSheets';
+  static const String _recordKey = 'latest_loan_sheet';
+  static const String _legacyLocalKey = 'awash_loan_followup_sheet_v1';
+  static String? _memoryFallback;
 
-  static Future<String?> read() async => _savedJson;
+  static Future<web.IDBDatabase?> _openDb() async {
+    if (!kIsWeb) return null;
+    final completer = Completer<web.IDBDatabase?>();
+    try {
+      final request = web.window.indexedDB.open(_dbName, 1);
+      request.onupgradeneeded = ((web.IDBVersionChangeEvent event) {
+        final db = request.result as web.IDBDatabase;
+        if (!db.objectStoreNames.contains(_storeName)) {
+          db.createObjectStore(_storeName);
+        }
+      }).toJS;
+      request.onsuccess = ((web.Event event) {
+        completer.complete(request.result as web.IDBDatabase);
+      }).toJS;
+      request.onerror = ((web.Event event) {
+        completer.complete(null);
+      }).toJS;
+    } catch (_) {
+      completer.complete(null);
+    }
+    return completer.future;
+  }
 
-  static Future<void> write(String? jsonString) async {
-    _savedJson = jsonString;
+  static Future<String?> read() async {
+    if (kIsWeb) {
+      final db = await _openDb();
+      if (db != null) {
+        try {
+          final completer = Completer<String?>();
+          final tx = db.transaction(_storeName.toJS, 'readonly');
+          final store = tx.objectStore(_storeName);
+          final req = store.get(_recordKey.toJS);
+          req.onsuccess = ((web.Event event) {
+            final res = req.result;
+            if (res != null && res.isA<JSString>()) {
+              completer.complete((res as JSString).toDart);
+            } else {
+              completer.complete(null);
+            }
+          }).toJS;
+          req.onerror = ((web.Event event) {
+            completer.complete(null);
+          }).toJS;
+          final fromIdb = await completer.future;
+          db.close();
+          if (fromIdb != null && fromIdb.isNotEmpty) {
+            _memoryFallback = fromIdb;
+            return fromIdb;
+          }
+        } catch (_) {
+          try {
+            db.close();
+          } catch (_) {}
+        }
+      }
+
+      try {
+        final legacy = web.window.localStorage.getItem(_legacyLocalKey);
+        if (legacy != null && legacy.isNotEmpty) {
+          _memoryFallback = legacy;
+          await write(legacy);
+          return legacy;
+        }
+      } catch (_) {}
+    }
+    return _memoryFallback;
+  }
+
+  static Future<bool> write(String? jsonString) async {
+    _memoryFallback = jsonString;
+    if (!kIsWeb) return true;
+
+    if (jsonString == null || jsonString.isEmpty) {
+      await clear();
+      return true;
+    }
+
+    bool saved = false;
+    final db = await _openDb();
+    if (db != null) {
+      try {
+        final completer = Completer<bool>();
+        final tx = db.transaction(_storeName.toJS, 'readwrite');
+        final store = tx.objectStore(_storeName);
+        final req = store.put(jsonString.toJS, _recordKey.toJS);
+        req.onsuccess = ((web.Event event) {
+          completer.complete(true);
+        }).toJS;
+        req.onerror = ((web.Event event) {
+          completer.complete(false);
+        }).toJS;
+        saved = await completer.future;
+        db.close();
+      } catch (_) {
+        try {
+          db.close();
+        } catch (_) {}
+      }
+    }
+
+    try {
+      web.window.localStorage.setItem(_legacyLocalKey, jsonString);
+      saved = true;
+    } catch (_) {}
+
+    return saved;
+  }
+
+  static Future<void> clear() async {
+    _memoryFallback = null;
+    if (!kIsWeb) return;
+
+    final db = await _openDb();
+    if (db != null) {
+      try {
+        final completer = Completer<void>();
+        final tx = db.transaction(_storeName.toJS, 'readwrite');
+        final store = tx.objectStore(_storeName);
+        final req = store.delete(_recordKey.toJS);
+        req.onsuccess = ((web.Event event) {
+          completer.complete();
+        }).toJS;
+        req.onerror = ((web.Event event) {
+          completer.complete();
+        }).toJS;
+        await completer.future;
+        db.close();
+      } catch (_) {
+        try {
+          db.close();
+        } catch (_) {}
+      }
+    }
+
+    try {
+      web.window.localStorage.removeItem(_legacyLocalKey);
+    } catch (_) {}
   }
 }
 
@@ -27,13 +165,11 @@ String? normalizeEthiopianMobile(String? raw) {
   final trimmed = raw.trim();
   if (trimmed.isEmpty) return null;
 
-  // Reject values with letters or obvious account/reference formatting
   if (RegExp(r'[A-Za-z]').hasMatch(trimmed)) return null;
 
   String digits = trimmed.replaceAll(RegExp(r'[^0-9]'), '');
   if (digits.isEmpty) return null;
 
-  // Strip international prefix 00251 or 251 if followed by 9-digit Ethiopian mobile (7x or 9x)
   if (digits.startsWith('00251') && digits.length == 14) {
     digits = digits.substring(5);
   } else if (digits.startsWith('251') && digits.length == 12) {
@@ -42,7 +178,6 @@ String? normalizeEthiopianMobile(String? raw) {
     digits = digits.substring(1);
   }
 
-  // Must be exactly 9 digits starting with 9 (Ethio telecom) or 7 (Safaricom Ethiopia)
   if (digits.length == 9 && (digits.startsWith('9') || digits.startsWith('7'))) {
     return '+251$digits';
   }
@@ -349,6 +484,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   bool _showDashboardView = false;
   bool _isLoadingFile = false;
   bool _isExportingPng = false;
+  bool _isRestoring = true;
   String? _loadedFileName;
   String? _uploadError;
 
@@ -363,7 +499,10 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
 
   Future<void> _restoreSavedDocument() async {
     final raw = await _LoanPersistenceStore.read();
-    if (raw == null || raw.trim().isEmpty) return;
+    if (raw == null || raw.trim().isEmpty) {
+      if (mounted) setState(() => _isRestoring = false);
+      return;
+    }
     try {
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
       final listRaw = decoded['records'];
@@ -379,20 +518,25 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           }
         }
       }
-      if (restored.isNotEmpty && mounted) {
+      if (mounted) {
         setState(() {
-          _records
-            ..clear()
-            ..addAll(restored);
-          _loadedFileName = decoded['fileName']?.toString();
+          if (restored.isNotEmpty) {
+            _records
+              ..clear()
+              ..addAll(restored);
+            _loadedFileName = decoded['fileName']?.toString();
+          }
+          _isRestoring = false;
         });
       }
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) setState(() => _isRestoring = false);
+    }
   }
 
   Future<void> _persistCurrentDocument() async {
     if (_records.isEmpty) {
-      await _LoanPersistenceStore.write(null);
+      await _LoanPersistenceStore.clear();
       return;
     }
     final payload = jsonEncode({
@@ -411,7 +555,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       _selectedFilter = 'All';
       _searchText = '';
     });
-    await _persistCurrentDocument();
+    await _LoanPersistenceStore.clear();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
@@ -1448,9 +1592,11 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
               _buildSearchAndFilter(),
               const SizedBox(height: 10),
               Expanded(
-                child: rows.isEmpty
-                    ? _buildEmptyCard()
-                    : _buildScrollableLoanDataTable(rows, now),
+                child: _isRestoring
+                    ? const Center(child: CircularProgressIndicator())
+                    : rows.isEmpty
+                        ? _buildEmptyCard()
+                        : _buildScrollableLoanDataTable(rows, now),
               ),
             ],
           ],
@@ -1922,7 +2068,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         children: [
           Expanded(
             child: Text(
-              'Saved sheet: $_loadedFileName (${_records.length} borrowers · persists until deleted or replaced)',
+              'Saved sheet: $_loadedFileName (${_records.length} borrowers · stays saved until replaced or deleted)',
               style: const TextStyle(
                 color: _awashNavyDark,
                 fontSize: 12,
