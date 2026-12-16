@@ -1,13 +1,16 @@
 import 'dart:convert';
+import 'dart:js_interop';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:web/web.dart' as web;
 
 class _LoanPersistenceStore {
   static String? _savedJson;
@@ -465,6 +468,31 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     );
   }
 
+  bool _triggerWebPngDownload(Uint8List bytes, String fileName) {
+    if (!kIsWeb) return false;
+    try {
+      final jsArray = bytes.toJS;
+      final parts = <JSAny>[jsArray].toJS;
+      final options = web.BlobPropertyBag(type: 'image/png');
+      final blob = web.Blob(parts, options);
+      final url = web.URL.createObjectURL(blob);
+
+      final anchor =
+          web.document.createElement('a') as web.HTMLAnchorElement;
+      anchor.href = url;
+      anchor.download = fileName;
+      anchor.style.display = 'none';
+
+      web.document.body?.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      web.URL.revokeObjectURL(url);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _captureWidgetAsPng(
     GlobalKey boundaryKey, {
     required String baseFileName,
@@ -493,14 +521,20 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       final stampedName =
           '${baseFileName}_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.png';
 
-      await Clipboard.setData(ClipboardData(text: stampedName));
+      final downloaded = _triggerWebPngDownload(pngBytes, stampedName);
+      if (!downloaded) {
+        await Clipboard.setData(ClipboardData(text: stampedName));
+      }
+
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: _awashNavy,
           behavior: SnackBarBehavior.floating,
           content: Text(
-            'High-resolution PNG rendered (${pngBytes.lengthInBytes ~/ 1024} KB): $stampedName',
+            downloaded
+                ? 'Downloaded $stampedName (${pngBytes.lengthInBytes ~/ 1024} KB) to your device Downloads folder.'
+                : 'PNG ready (${pngBytes.lengthInBytes ~/ 1024} KB): $stampedName',
             style: const TextStyle(color: Colors.white),
           ),
         ),
@@ -928,9 +962,10 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     final norm = _normalizeWords(headerCell);
     if (norm.isEmpty) return 0;
 
-    // Prevent account number headers from ever matching phone/contact
     if (identical(synonyms, _phoneSynonyms) &&
-        (norm.contains('account') || norm.contains('acct') || norm.contains('loan'))) {
+        (norm.contains('account') ||
+            norm.contains('acct') ||
+            norm.contains('loan'))) {
       return 0;
     }
 
@@ -1074,7 +1109,6 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       contentHint: (v) => _parseNumber(v) > 0,
     );
 
-    // Only pick phone/contact column when header explicitly indicates contact/phone
     final phoneCol = pickColumn(
       _phoneSynonyms,
       minHeaderScore: 75,
@@ -1182,7 +1216,6 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       final mode = RepaymentFrequency.parse(getCell(modeCol));
       final repaymentAmount = _parseNumber(getCell(repAmtCol));
 
-      // Only populate phone when a phone/contact column exists and contains a valid Ethiopian mobile
       final phone = phoneCol >= 0
           ? (normalizeEthiopianMobile(getCell(phoneCol)) ?? '')
           : '';
@@ -2040,7 +2073,8 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                       final pa = rec.paTicked(now);
                       final np = rec.npTicked(now);
                       final daysAfter = rec.daysAfterDueDate(now);
-                      final formattedPhone = normalizeEthiopianMobile(rec.phoneNumber);
+                      final formattedPhone =
+                          normalizeEthiopianMobile(rec.phoneNumber);
 
                       return DataRow(
                         cells: [
