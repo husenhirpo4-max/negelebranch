@@ -41,7 +41,10 @@ enum RepaymentFrequency {
   }
 
   static RepaymentFrequency parse(String? raw) {
-    final v = (raw ?? '').trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    final v = (raw ?? '')
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]'), '');
     if (v.contains('quarter') || v == 'q' || v == '3m' || v == 'quarterly') {
       return RepaymentFrequency.quarterly;
     }
@@ -75,12 +78,11 @@ class LoanFollowupRecord {
   final RepaymentFrequency repaymentMode;
   final double repaymentAmount;
 
-  /// Number of scheduled repayment periods settled/paid.
-  int settledPeriods;
+  /// Total number of scheduled terms already paid/settled using FIFO.
+  int paidTermsCount;
 
-  /// Explicit override when user toggles between Pa (Paid) and Np (Not Paid).
-  /// Null means automatic schedule evaluation for the active period.
-  bool? manualPaidOverride;
+  /// Explicit user toggle when forcing active term to Not Paid (`Np`).
+  bool forceUnpaidActiveTerm;
 
   LoanFollowupRecord({
     required this.serialNo,
@@ -90,8 +92,8 @@ class LoanFollowupRecord {
     required this.tenureYears,
     required this.repaymentMode,
     required this.repaymentAmount,
-    this.settledPeriods = 0,
-    this.manualPaidOverride,
+    this.paidTermsCount = 0,
+    this.forceUnpaidActiveTerm = false,
   });
 
   static DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
@@ -112,50 +114,75 @@ class LoanFollowupRecord {
     return count < 1 ? 1 : count;
   }
 
-  /// Scheduled due date for [periodNumber] (1-based) calculated cleanly
-  /// from [startingDate] according to [repaymentMode].
-  DateTime dueDateForPeriod(int periodNumber) {
-    final p = periodNumber.clamp(1, totalPeriodsInTenure);
-    final monthsToAdd = p * repaymentMode.monthsPerPeriod;
-    return _addMonths(_dateOnly(startingDate), monthsToAdd);
+  /// Scheduled due date for [termNumber] (1-based) from [startingDate].
+  DateTime dueDateForTerm(int termNumber) {
+    final t = termNumber.clamp(1, totalPeriodsInTenure);
+    return _addMonths(_dateOnly(startingDate), t * repaymentMode.monthsPerPeriod);
   }
 
-  /// Active period (1-based) being tracked/followed up.
-  int activePeriodNumber() {
-    return (settledPeriods + 1).clamp(1, totalPeriodsInTenure);
+  /// All scheduled due dates that have already fallen due on or before
+  /// [referenceDate] (up to [totalPeriodsInTenure]).
+  List<DateTime> _allDueDatesUpTo(DateTime referenceDate) {
+    final today = _dateOnly(referenceDate);
+    final dueDates = <DateTime>[];
+    for (int t = 1; t <= totalPeriodsInTenure; t++) {
+      final d = dueDateForTerm(t);
+      if (!d.isAfter(today)) {
+        dueDates.add(d);
+      } else {
+        break;
+      }
+    }
+    return dueDates;
   }
 
-  DateTime activeDueDate() {
-    return dueDateForPeriod(activePeriodNumber());
+  /// FIFO queue of unpaid due dates (oldest due term first).
+  List<DateTime> unpaidDueDates(DateTime referenceDate) {
+    final allDue = _allDueDatesUpTo(referenceDate);
+    final skip = paidTermsCount.clamp(0, allDue.length);
+    final remaining = allDue.sublist(skip);
+
+    if (remaining.isEmpty && forceUnpaidActiveTerm) {
+      final nextTerm = (paidTermsCount + 1).clamp(1, totalPeriodsInTenure);
+      return [dueDateForTerm(nextTerm)];
+    }
+    return remaining;
   }
 
-  /// Negative = days remaining until due date (countdown).
-  /// Zero or Positive = days on/after due date (count up).
+  /// Active due date shown in the `Due Dates` column:
+  /// - If there are unpaid due terms in FIFO order, returns the oldest unpaid
+  ///   due term so its days past due count up accurately.
+  /// - Otherwise, returns the next upcoming scheduled term so countdown days
+  ///   are shown.
+  DateTime activeDueDate(DateTime referenceDate) {
+    final unpaid = unpaidDueDates(referenceDate);
+    if (unpaid.isNotEmpty) {
+      return unpaid.first;
+    }
+    final nextTerm = (paidTermsCount + 1).clamp(1, totalPeriodsInTenure);
+    return dueDateForTerm(nextTerm);
+  }
+
+  /// Negative = days left until due date (countdown).
+  /// Zero or Positive = days after due date (count up).
   int daysAfterDueDate(DateTime referenceDate) {
     final today = _dateOnly(referenceDate);
-    final due = _dateOnly(activeDueDate());
+    final due = _dateOnly(activeDueDate(today));
     return today.difference(due).inDays;
   }
 
-  bool _isPeriodPaid(DateTime referenceDate) {
-    if (manualPaidOverride != null) {
-      return manualPaidOverride!;
-    }
-    // If before due date, active period is not yet due (Normal / Pa).
-    if (daysAfterDueDate(referenceDate) < 0) {
-      return true;
-    }
-    return false;
-  }
-
-  /// Returns:
-  /// - 'Normal' when repayment due date has not arrived yet or active period is paid
-  /// - 'Pass' when due/passed 0 to 30 days and unpaid
-  /// - 'SM' (Special Mention) when passed 31 to 90 days and unpaid
-  /// - 'NPL' (Non-Performing Loan) when passed > 90 days and unpaid
+  /// Status classification:
+  /// - 'Normal' when no unpaid due terms exist (counting down to next due date)
+  /// - 'Pass' when overdue 0 to 30 days
+  /// - 'SM' (Special Mention) when overdue 31 to 90 days
+  /// - 'NPL' (Non-Performing Loan) when overdue > 90 days
   String classificationStatus(DateTime referenceDate) {
+    final unpaid = unpaidDueDates(referenceDate);
+    if (unpaid.isEmpty) {
+      return 'Normal';
+    }
     final days = daysAfterDueDate(referenceDate);
-    if (days < 0 || _isPeriodPaid(referenceDate)) {
+    if (days < 0) {
       return 'Normal';
     }
     if (days <= 30) {
@@ -167,52 +194,59 @@ class LoanFollowupRecord {
     return 'NPL';
   }
 
-  /// Any loan whose repayment date is due/passed and not paid (Np) is in Arrears.
+  /// Any loan with one or more unpaid due terms on/before today is in Arrears.
   bool isInArrears(DateTime referenceDate) {
-    final days = daysAfterDueDate(referenceDate);
-    return days >= 0 && !_isPeriodPaid(referenceDate);
+    final unpaid = unpaidDueDates(referenceDate);
+    if (unpaid.isEmpty) return false;
+    return daysAfterDueDate(referenceDate) >= 0;
   }
 
-  bool paTicked(DateTime referenceDate) => _isPeriodPaid(referenceDate);
+  bool paTicked(DateTime referenceDate) => !isInArrears(referenceDate);
 
-  bool npTicked(DateTime referenceDate) => !paTicked(referenceDate);
+  bool npTicked(DateTime referenceDate) => isInArrears(referenceDate);
 
-  /// User changes Np -> Pa:
-  /// Clears Np, marks current period paid, advances to next scheduled period
-  /// from starting date (within tenure), and recalculates due date & status.
+  /// User ticks `Pa`:
+  /// Settles ONE term using FIFO (the oldest unpaid due term) and clears `Np`.
+  /// If another unpaid due term remains (e.g., 2nd monthly term 1 day due),
+  /// that next term automatically continues counting its days in arrears.
   void onTickPa(DateTime referenceDate) {
-    if (settledPeriods < totalPeriodsInTenure) {
-      settledPeriods++;
+    forceUnpaidActiveTerm = false;
+    final dueUpToToday = _allDueDatesUpTo(referenceDate).length;
+    final maxAllowed = dueUpToToday > paidTermsCount
+        ? dueUpToToday
+        : (paidTermsCount + 1).clamp(1, totalPeriodsInTenure);
+    if (paidTermsCount < maxAllowed && paidTermsCount < totalPeriodsInTenure) {
+      paidTermsCount++;
     }
-    // After advancing to the next period, evaluate automatically against today:
-    // if next due date is in the future, it counts down as Normal (Pa);
-    // if next due date is already passed and unpaid, it reflects that period's status.
-    manualPaidOverride = null;
   }
 
-  /// User changes Pa -> Np:
-  /// Clears Pa, steps back one settled period if needed so the active period
-  /// is unpaid, and continues counting days from its scheduled due date.
+  /// User ticks `Np`:
+  /// Clears `Pa` and rolls back one settled term if available so the term
+  /// remains unpaid and continues counting days past due.
   void onTickNp() {
-    if (settledPeriods > 0) {
-      settledPeriods--;
+    if (paidTermsCount > 0) {
+      paidTermsCount--;
+      forceUnpaidActiveTerm = false;
+    } else {
+      forceUnpaidActiveTerm = true;
     }
-    manualPaidOverride = false;
   }
 
   String duesDateColumnText(DateTime referenceDate) {
-    final due = activeDueDate();
+    final due = activeDueDate(referenceDate);
     final formattedDue = DateFormat('dd/MM/yyyy').format(due);
     final days = daysAfterDueDate(referenceDate);
+    final unpaidCount = unpaidDueDates(referenceDate).length;
+    final termSuffix = unpaidCount > 1 ? ' · $unpaidCount terms due' : '';
 
     if (days < 0) {
       final left = days.abs();
       return '$formattedDue ($left ${left == 1 ? 'day' : 'days'} left)';
     }
     if (days == 0) {
-      return '$formattedDue (Due today / 0 days)';
+      return '$formattedDue (Due today / 0 days$termSuffix)';
     }
-    return '$formattedDue ($days ${days == 1 ? 'day' : 'days'} after due)';
+    return '$formattedDue ($days ${days == 1 ? 'day' : 'days'} after due$termSuffix)';
   }
 }
 
@@ -523,9 +557,9 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         .replaceAll('&quot;', '"')
         .replaceAll('&apos;', "'")
         .replaceAllMapped(RegExp(r'&#(\d+);'), (m) {
-      final code = int.tryParse(m.group(1) ?? '');
-      return code != null ? String.fromCharCode(code) : m.group(0)!;
-    });
+          final code = int.tryParse(m.group(1) ?? '');
+          return code != null ? String.fromCharCode(code) : m.group(0)!;
+        });
   }
 
   int? _excelColumnIndexFromRef(String cellRef) {
@@ -667,16 +701,14 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       final borrower = getCell(nameCol).trim();
       if (borrower.isEmpty) continue;
 
-      final sno = int.tryParse(
-            getCell(snoCol).replaceAll(RegExp(r'[^0-9]'), ''),
-          ) ??
+      final sno =
+          int.tryParse(getCell(snoCol).replaceAll(RegExp(r'[^0-9]'), '')) ??
           list.length + 1;
 
       final loanAmount = _parseNumber(getCell(loanAmtCol));
       final startDate = _parseFlexibleDate(getCell(startDateCol)) ?? today;
-      final tenureYears = int.tryParse(
-            getCell(tenureCol).replaceAll(RegExp(r'[^0-9]'), ''),
-          ) ??
+      final tenureYears =
+          int.tryParse(getCell(tenureCol).replaceAll(RegExp(r'[^0-9]'), '')) ??
           1;
       final mode = RepaymentFrequency.parse(getCell(modeCol));
       final repaymentAmount = _parseNumber(getCell(repAmtCol));
@@ -690,7 +722,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           tenureYears: tenureYears <= 0 ? 1 : tenureYears,
           repaymentMode: mode,
           repaymentAmount: repaymentAmount,
-          settledPeriods: 0,
+          paidTermsCount: 0,
         ),
       );
     }
@@ -763,15 +795,19 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     final now = DateTime.now();
     final rows = _visibleRecords;
 
-    final normalCount =
-        _records.where((r) => r.classificationStatus(now) == 'Normal').length;
+    final normalCount = _records
+        .where((r) => r.classificationStatus(now) == 'Normal')
+        .length;
     final arrearsCount = _records.where((r) => r.isInArrears(now)).length;
-    final passCount =
-        _records.where((r) => r.classificationStatus(now) == 'Pass').length;
-    final smCount =
-        _records.where((r) => r.classificationStatus(now) == 'SM').length;
-    final nplCount =
-        _records.where((r) => r.classificationStatus(now) == 'NPL').length;
+    final passCount = _records
+        .where((r) => r.classificationStatus(now) == 'Pass')
+        .length;
+    final smCount = _records
+        .where((r) => r.classificationStatus(now) == 'SM')
+        .length;
+    final nplCount = _records
+        .where((r) => r.classificationStatus(now) == 'NPL')
+        .length;
 
     return Scaffold(
       backgroundColor: AppTheme.backgroundLight,
