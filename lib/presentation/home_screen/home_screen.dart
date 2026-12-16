@@ -57,7 +57,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _loadDataInProgress = false;
 
   // ── Employee menu permissions (for staff users) ───────────────────────────
-  var _grantedMenuPerms = >[];
+  var _grantedMenuPerms = List.empty(growable: true);
   bool _menuPermsLoaded = false;
 
   StaffUser? get _user => SupabaseService.instance.currentUser;
