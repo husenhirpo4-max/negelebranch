@@ -1,7 +1,8 @@
-import 'dart:typed_data';
-import 'package:web/web.dart' as web;
 import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
+import 'dart:typed_data';
+
+import 'package:web/web.dart' as web;
 
 Future<void> saveOrShareFile({
   required Uint8List bytes,
@@ -25,15 +26,17 @@ Future<void> saveOrShareFile({
       final nav = web.window.navigator as JSObject;
 
       final canShareFn = nav.getProperty<JSAny?>('canShare'.toJS);
-      if (canShareFn != null && canShareFn is JSFunction) {
-        final canShare = canShareFn.callAsFunction(nav, shareData);
+      if (canShareFn != null && canShareFn.isA<JSFunction>()) {
+        final fn = canShareFn as JSFunction;
+        final canShare = fn.callAsFunction(nav, shareData);
         final canShareBool = canShare?.dartify();
         if (canShareBool == true) {
           final shareFn = nav.getProperty<JSAny?>('share'.toJS);
-          if (shareFn != null && shareFn is JSFunction) {
-            final promise = shareFn.callAsFunction(nav, shareData);
-            if (promise != null && promise is JSPromise) {
-              await promise.toDart;
+          if (shareFn != null && shareFn.isA<JSFunction>()) {
+            final sFn = shareFn as JSFunction;
+            final promise = sFn.callAsFunction(nav, shareData);
+            if (promise != null && promise.isA<JSPromise>()) {
+              await (promise as JSPromise).toDart;
             }
             return;
           }
