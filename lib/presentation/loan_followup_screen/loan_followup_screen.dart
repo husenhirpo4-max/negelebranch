@@ -1,111 +1,271 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:xml' as xml;
 
+import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
-import 'package:syncfusion_flutter_xlsio/xlsio.dart' as xlsio;
+import 'package:intl/intl.dart';
 
-enum RepaymentMode {
-  monthly('Monthly', 1),
-  quarterly('Quarterly', 3),
-  semiAnnual('Semi-Annual', 6),
-  annual('Annual', 12);
+import '../../theme/app_theme.dart';
 
-  const RepaymentMode(this.label, this.months);
-  final String label;
-  final int months;
+enum RepaymentFrequency {
+  daily,
+  weekly,
+  biweekly,
+  monthly,
+  quarterly,
+  semiAnnual,
+  annual;
 
-  static RepaymentMode fromString(String? raw) {
-    final v = (raw ?? '').trim().toLowerCase();
-    if (v.contains('quart') || v == '3m' || v == 'q') {
-      return RepaymentMode.quarterly;
+  String get label {
+    switch (this) {
+      case RepaymentFrequency.daily:
+        return 'Daily';
+      case RepaymentFrequency.weekly:
+        return 'Weekly';
+      case RepaymentFrequency.biweekly:
+        return 'Biweekly';
+      case RepaymentFrequency.monthly:
+        return 'Monthly';
+      case RepaymentFrequency.quarterly:
+        return 'Quarterly';
+      case RepaymentFrequency.semiAnnual:
+        return 'Semi-Annual';
+      case RepaymentFrequency.annual:
+        return 'Annual';
     }
-    if (v.contains('semi') || v.contains('half') || v == '6m') {
-      return RepaymentMode.semiAnnual;
-    }
-    if (v.contains('year') || v.contains('ann') || v == '12m' || v == 'y') {
-      return RepaymentMode.annual;
-    }
-    return RepaymentMode.monthly;
   }
-}
 
-enum LoanBucket {
-  normal('Normal'),
-  pass('Pass'),
-  specialMention('Special Mention'),
-  npl('NPL');
-
-  const LoanBucket(this.label);
-  final String label;
+  static RepaymentFrequency parse(String? raw) {
+    final v = (raw ?? '').trim().toLowerCase();
+    if (v.contains('daily') || v == 'd' || v == '1d') {
+      return RepaymentFrequency.daily;
+    }
+    if (v.contains('biweek') ||
+        v.contains('fortnight') ||
+        v == '2w' ||
+        v == '14d') {
+      return RepaymentFrequency.biweekly;
+    }
+    if (v.contains('week') || v == 'w' || v == '7d') {
+      return RepaymentFrequency.weekly;
+    }
+    if (v.contains('quarter') || v == 'q' || v == '3m' || v == '90d') {
+      return RepaymentFrequency.quarterly;
+    }
+    if (v.contains('semi') ||
+        v.contains('half') ||
+        v == '6m' ||
+        v == '180d') {
+      return RepaymentFrequency.semiAnnual;
+    }
+    if (v.contains('year') ||
+        v.contains('annual') ||
+        v == 'y' ||
+        v == 'a' ||
+        v == '12m') {
+      return RepaymentFrequency.annual;
+    }
+    return RepaymentFrequency.monthly;
+  }
 }
 
 class LoanFollowupRecord {
+  final int serialNo;
+  final String borrowerName;
+  final double loanAmount;
+  final DateTime startingDate;
+  final int tenureValue;
+  final String tenureUnitLabel;
+  final RepaymentFrequency repaymentMode;
+  final double repaymentAmount;
+
+  /// Number of installments treated as paid/settled for this loan.
+  /// On first upload, defaults to 0 so no double-repayment or phantom
+  /// settlement is assumed unless explicitly marked paid.
+  int settledInstallments;
+
+  /// Tracks whether the active installment is explicitly marked Paid (Pa)
+  /// or Not Paid (Np).
+  bool isPaidActivePeriod;
+
   LoanFollowupRecord({
-    required this.id,
-    required this.customerName,
-    required this.accountNumber,
-    required this.disbursementDate,
+    required this.serialNo,
+    required this.borrowerName,
+    required this.loanAmount,
+    required this.startingDate,
+    required this.tenureValue,
+    required this.tenureUnitLabel,
     required this.repaymentMode,
-    this.repaidCount = 0,
-    this.outstandingAmount = 0,
-    this.officerName = '',
-    this.lastRepaidDate,
-  });
+    required this.repaymentAmount,
+    this.settledInstallments = 0,
+    bool? isPaidActivePeriod,
+  }) : isPaidActivePeriod = isPaidActivePeriod ?? false;
 
-  final String id;
-  final String customerName;
-  final String accountNumber;
-  final DateTime disbursementDate;
-  final RepaymentMode repaymentMode;
-  int repaidCount;
-  double outstandingAmount;
-  final String officerName;
-  DateTime? lastRepaidDate;
+  static DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
 
-  /// Advances from the original disbursement date by (repaidCount + 1) periods.
-  DateTime nextDueDate() {
-    final totalMonths = repaymentMode.months * (repaidCount + 1);
-    return _addMonthsClamped(disbursementDate, totalMonths);
+  static DateTime _addMonths(DateTime base, int months) {
+    final totalMonths = (base.year * 12 + (base.month - 1)) + months;
+    final year = totalMonths ~/ 12;
+    final month = (totalMonths % 12) + 1;
+    final maxDay = DateTime(year, month + 1, 0).day;
+    final day = base.day > maxDay ? maxDay : base.day;
+    return DateTime(year, month, day);
   }
 
-  /// Positive = days until due; 0 = due today; negative = days overdue.
-  int daysUntilDue(DateTime today) {
-    final d0 = DateTime(today.year, today.month, today.day);
-    final due = nextDueDate();
-    final dDue = DateTime(due.year, due.month, due.day);
-    return dDue.difference(d0).inDays;
-  }
-
-  LoanBucket bucket(DateTime today) {
-    final delta = daysUntilDue(today);
-    if (delta > 0) {
-      return LoanBucket.normal;
+  /// Adds [periodNumber] (1-based installment index) to [startingDate]
+  /// according to [repaymentMode] without double-counting.
+  DateTime dueDateForInstallment(int installmentNumber) {
+    final n = installmentNumber < 1 ? 1 : installmentNumber;
+    final start = _dateOnly(startingDate);
+    switch (repaymentMode) {
+      case RepaymentFrequency.daily:
+        return start.add(Duration(days: n));
+      case RepaymentFrequency.weekly:
+        return start.add(Duration(days: n * 7));
+      case RepaymentFrequency.biweekly:
+        return start.add(Duration(days: n * 14));
+      case RepaymentFrequency.monthly:
+        return _addMonths(start, n);
+      case RepaymentFrequency.quarterly:
+        return _addMonths(start, n * 3);
+      case RepaymentFrequency.semiAnnual:
+        return _addMonths(start, n * 6);
+      case RepaymentFrequency.annual:
+        return _addMonths(start, n * 12);
     }
-    final overdueDays = delta.abs();
-    if (overdueDays <= 30) {
-      return LoanBucket.pass;
-    }
-    if (overdueDays <= 89) {
-      return LoanBucket.specialMention;
-    }
-    return LoanBucket.npl;
   }
 
-  void markRepaid(DateTime today) {
-    repaidCount += 1;
-    lastRepaidDate = today;
+  int get maxInstallments {
+    final safeTenure = tenureValue <= 0 ? 12 : tenureValue;
+    final unitLower = tenureUnitLabel.toLowerCase();
+    final totalMonths = unitLower.startsWith('y') ? safeTenure * 12 : safeTenure;
+
+    switch (repaymentMode) {
+      case RepaymentFrequency.daily:
+        return (totalMonths * 30).clamp(1, 36500);
+      case RepaymentFrequency.weekly:
+        return ((totalMonths * 30) / 7).ceil().clamp(1, 5200);
+      case RepaymentFrequency.biweekly:
+        return ((totalMonths * 30) / 14).ceil().clamp(1, 2600);
+      case RepaymentFrequency.monthly:
+        return totalMonths.clamp(1, 1200);
+      case RepaymentFrequency.quarterly:
+        return (totalMonths / 3).ceil().clamp(1, 400);
+      case RepaymentFrequency.semiAnnual:
+        return (totalMonths / 6).ceil().clamp(1, 200);
+      case RepaymentFrequency.annual:
+        return (totalMonths / 12).ceil().clamp(1, 100);
+    }
   }
 
-  static DateTime _addMonthsClamped(DateTime anchor, int monthsToAdd) {
-    final yearOffset = (anchor.month - 1 + monthsToAdd) ~/ 12;
-    final targetYear = anchor.year + yearOffset;
-    final targetMonth = ((anchor.month - 1 + monthsToAdd) % 12) + 1;
-    final lastDayOfTargetMonth = DateTime(targetYear, targetMonth + 1, 0).day;
-    final clampedDay =
-        anchor.day > lastDayOfTargetMonth ? lastDayOfTargetMonth : anchor.day;
-    return DateTime(targetYear, targetMonth, clampedDay);
+  /// Active installment number (1-based) to evaluate against [referenceDate].
+  /// When the user ticks `Pa` for the current overdue/due period, it ignores
+  /// that period as paid and moves forward to the next period within tenure.
+  int activeInstallmentNumber(DateTime referenceDate) {
+    final today = _dateOnly(referenceDate);
+    final start = _dateOnly(startingDate);
+    final maxInst = maxInstallments;
+
+    if (!today.isAfter(start)) {
+      return (settledInstallments + 1).clamp(1, maxInst);
+    }
+
+    int candidate = (settledInstallments + 1).clamp(1, maxInst);
+    if (isPaidActivePeriod && candidate < maxInst) {
+      candidate = (settledInstallments + 1).clamp(1, maxInst);
+    }
+    return candidate;
+  }
+
+  DateTime activeRepaymentDueDate(DateTime referenceDate) {
+    return dueDateForInstallment(activeInstallmentNumber(referenceDate));
+  }
+
+  /// Positive = days AFTER repayment due date (overdue).
+  /// Negative = days BEFORE repayment due date (countdown remaining).
+  int daysAfterDueDate(DateTime referenceDate) {
+    final today = _dateOnly(referenceDate);
+    final due = _dateOnly(activeRepaymentDueDate(today));
+    return today.difference(due).inDays;
+  }
+
+  /// Returns:
+  /// - `'Normal'` when repayment date is not yet reached (`daysAfterDueDate < 0`)
+  ///   or when the current period is marked paid (`isPaidActivePeriod` and not overdue).
+  /// - `'Pass'` when due/overdue from 0 to 30 days (`0 <= days <= 30`) and unpaid.
+  /// - `'SM'` (Special Mention) when passed 31 to 90 days (`31 <= days <= 90`) and unpaid.
+  /// - `'NPL'` (Non-Performing Loan) when passed above 90 days (`days > 90`) and unpaid.
+  String classificationStatus(DateTime referenceDate) {
+    final days = daysAfterDueDate(referenceDate);
+    if (days < 0) {
+      return 'Normal';
+    }
+    if (isPaidActivePeriod) {
+      return 'Normal';
+    }
+    if (days <= 30) {
+      return 'Pass';
+    }
+    if (days <= 90) {
+      return 'SM';
+    }
+    return 'NPL';
+  }
+
+  /// Any loan whose repayment date is due/passed and not paid is in Arrears.
+  bool isInArrears(DateTime referenceDate) {
+    final days = daysAfterDueDate(referenceDate);
+    return days >= 0 && !isPaidActivePeriod;
+  }
+
+  /// `Pa` (Paid) tick box state:
+  /// - Checked when counting down before due date (`days < 0`) or when marked paid.
+  /// - Unchecked when due/overdue and not paid (`Np`).
+  bool paTicked(DateTime referenceDate) {
+    if (daysAfterDueDate(referenceDate) < 0) {
+      return true;
+    }
+    return isPaidActivePeriod;
+  }
+
+  /// `Np` (Not Paid) tick box state:
+  /// - Always the opposite of `Pa` so ticking `Pa` clears `Np` and vice versa.
+  bool npTicked(DateTime referenceDate) => !paTicked(referenceDate);
+
+  /// User ticks `Pa`: clears `Np`, marks the current repayment period as paid,
+  /// advances the installment count within tenure, and updates due date/status.
+  void onTickPa(DateTime referenceDate) {
+    final maxInst = maxInstallments;
+    if (settledInstallments < maxInst) {
+      settledInstallments++;
+    }
+    isPaidActivePeriod = true;
+  }
+
+  /// User ticks `Np`: clears `Pa`, marks the current repayment period as unpaid,
+  /// and restores overdue/arrears tracking on the current repayment date.
+  void onTickNp() {
+    isPaidActivePeriod = false;
+    if (settledInstallments > 0) {
+      settledInstallments--;
+    }
+  }
+
+  String duesDateColumnText(DateTime referenceDate) {
+    final dueDate = activeRepaymentDueDate(referenceDate);
+    final formattedDate = DateFormat('yyyy-MM-dd').format(dueDate);
+    final days = daysAfterDueDate(referenceDate);
+
+    if (days < 0) {
+      final remaining = days.abs();
+      return '$formattedDate ($remaining ${remaining == 1 ? 'day' : 'days'} left)';
+    }
+    if (days == 0) {
+      return '$formattedDate (Due today / 0 days)';
+    }
+    return '$formattedDate (+$days ${days == 1 ? 'day' : 'days'} after due)';
   }
 }
 
@@ -117,543 +277,915 @@ class LoanFollowupScreen extends StatefulWidget {
 }
 
 class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
-  static const Color _navy = Color(0xFF1B2A74);
-  static const Color _orange = Color(0xFFF37021);
-  static const Color _bg = Color(0xFFEEF1F8);
+  static const int _maxUploadBytes = 50 * 1024 * 1024; // 50 MB
 
-  final List<LoanFollowupRecord> _loans = [];
-  LoanBucket? _selectedFilter;
-  String _searchQuery = '';
-  String _statusMessage =
-      'Upload an Excel (.xlsx) or CSV file with disbursement date and repayment mode.';
+  final List<LoanFollowupRecord> _records = [];
+  String _selectedFilter = 'All';
+  String _searchText = '';
+  bool _isLoadingFile = false;
+  String? _loadedFileName;
+  String? _uploadError;
 
-  DateTime get _today {
+  final NumberFormat _moneyFormat = NumberFormat('#,##0.##');
+  final DateFormat _dateFormat = DateFormat('yyyy-MM-dd');
+
+  List<LoanFollowupRecord> get _visibleRecords {
     final now = DateTime.now();
-    return DateTime(now.year, now.month, now.day);
-  }
+    return _records.where((rec) {
+      final status = rec.classificationStatus(now);
+      if (_selectedFilter == 'Arrears') {
+        if (!rec.isInArrears(now)) return false;
+      } else if (_selectedFilter != 'All' && status != _selectedFilter) {
+        return false;
+      }
 
-  List<LoanFollowupRecord> get _filteredLoans {
-    final q = _searchQuery.trim().toLowerCase();
-    return _loans.where((loan) {
-      final matchesBucket =
-          _selectedFilter == null || loan.bucket(_today) == _selectedFilter;
-      final matchesQuery = q.isEmpty ||
-          loan.customerName.toLowerCase().contains(q) ||
-          loan.accountNumber.toLowerCase().contains(q) ||
-          loan.officerName.toLowerCase().contains(q);
-      return matchesBucket && matchesQuery;
+      if (_searchText.trim().isNotEmpty) {
+        final q = _searchText.trim().toLowerCase();
+        final matchesName = rec.borrowerName.toLowerCase().contains(q);
+        final matchesSno = rec.serialNo.toString().contains(q);
+        final matchesMode = rec.repaymentMode.label.toLowerCase().contains(q);
+        final matchesStatus = status.toLowerCase().contains(q);
+        if (!matchesName && !matchesSno && !matchesMode && !matchesStatus) {
+          return false;
+        }
+      }
+      return true;
     }).toList();
   }
 
-  int _countFor(LoanBucket b) =>
-      _loans.where((loan) => loan.bucket(_today) == b).length;
-
-  Future<void> _importSpreadsheet() async {
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['xlsx', 'csv', 'txt'],
-      withData: true,
-    );
-    if (result == null || result.files.isEmpty) return;
-
-    final file = result.files.first;
-    final bytes = file.bytes;
-    if (bytes == null) return;
+  Future<void> _handleUploadSheet() async {
+    setState(() {
+      _uploadError = null;
+      _isLoadingFile = true;
+    });
 
     try {
-      List<List<String>> rows;
-      if (file.extension?.toLowerCase() == 'xlsx') {
-        rows = _parseXlsxRows(bytes);
-      } else {
-        rows = _parseCsvRows(utf8.decode(bytes, allowMalformed: true));
-      }
+      final pickResult = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['xlsx', 'xls', 'csv', 'tsv', 'txt'],
+        withData: true,
+        withReadStream: true,
+      );
 
-      if (rows.length < 2) {
-        setState(() {
-          _statusMessage = 'No data rows found in ${file.name}.';
-        });
+      if (pickResult == null || pickResult.files.isEmpty) {
+        setState(() => _isLoadingFile = false);
         return;
       }
 
-      final parsed = _mapRowsToLoans(rows);
+      final file = pickResult.files.single;
+      Uint8List? bytes = file.bytes;
+
+      if (bytes == null && file.readStream != null) {
+        final buffer = <int>[];
+        await for (final chunk in file.readStream!) {
+          buffer.addAll(chunk);
+          if (buffer.length > _maxUploadBytes) {
+            throw Exception('File exceeds the 50 MB size limit.');
+          }
+        }
+        bytes = Uint8List.fromList(buffer);
+      }
+
+      if (bytes == null || bytes.isEmpty) {
+        throw Exception(
+          'Unable to read file content. Please verify the file and try again.',
+        );
+      }
+
+      if (bytes.length > _maxUploadBytes) {
+        final mb = (bytes.length / (1024 * 1024)).toStringAsFixed(2);
+        throw Exception('File size is $mb MB, which exceeds the 50 MB limit.');
+      }
+
+      final ext = (file.extension ?? '').toLowerCase();
+      final List<List<String>> tableRows;
+
+      if (ext == 'xlsx' || ext == 'xls') {
+        tableRows = _parseSpreadsheetBinary(bytes, ext);
+      } else {
+        tableRows = _parseDelimitedText(utf8.decode(bytes, allowMalformed: true));
+      }
+
+      final mappedLoans = _buildRecordsFromRows(tableRows);
+      if (mappedLoans.isEmpty) {
+        throw Exception(
+          'No borrower loan rows could be parsed. Check that your sheet includes Borrower Name, Loan Amount, Starting Date, Tenure, Repayment Mode, and Repayment Amount.',
+        );
+      }
+
       setState(() {
-        _loans
+        _records
           ..clear()
-          ..addAll(parsed);
-        _statusMessage =
-            'Loaded ${parsed.length} loans from ${file.name}.';
+          ..addAll(mappedLoans);
+        _loadedFileName = file.name;
+        _isLoadingFile = false;
       });
     } catch (e) {
       setState(() {
-        _statusMessage = 'Could not read ${file.name}: $e';
+        _uploadError = e.toString().replaceFirst('Exception: ', '');
+        _isLoadingFile = false;
       });
     }
   }
 
-  List<List<String>> _parseXlsxRows(Uint8List bytes) {
-    final workbook = xlsio.Workbook();
-    // Syncfusion Workbook opens from bytes via import/open when needed;
-    // for broad compatibility across versions, parse XML sheet entries from zip.
-    workbook.dispose();
-    return _parseXlsxZip(bytes);
-  }
+  /// Parses `.xlsx` ZIP archives flexibly (finding any worksheet XML path and
+  /// sharedStrings XML), with fallback to XML/CSV text if uncompressed or
+  /// exported as HTML/CSV/TSV.
+  List<List<String>> _parseSpreadsheetBinary(Uint8List bytes, String ext) {
+    // 1. Try ZIP archive (.xlsx / zipped spreadsheets)
+    try {
+      final archive = ZipDecoder().decodeBytes(bytes, verify: false);
+      if (archive.isNotEmpty) {
+        final sharedStrings = <String>[];
+        ArchiveFile? sharedStringsFile;
+        final worksheetFiles = <ArchiveFile>[];
 
-  /// Lightweight XLSX parser reading sharedStrings + worksheet1 rows without extra packages.
-  List<List<String>> _parseXlsxZip(Uint8List bytes) {
-    // Locate ZIP local file headers ("PK\x03\x04")
-    final entries = <String, Uint8List>{};
-    var offset = 0;
-    while (offset + 30 <= bytes.length) {
-      if (bytes[offset] != 0x50 ||
-          bytes[offset + 1] != 0x4B ||
-          bytes[offset + 2] != 0x03 ||
-          bytes[offset + 3] != 0x04) {
-        break;
-      }
-      final compression = bytes[offset + 8] | (bytes[offset + 9] << 8);
-      final compSize = bytes[offset + 18] |
-          (bytes[offset + 19] << 8) |
-          (bytes[offset + 20] << 16) |
-          (bytes[offset + 21] << 24);
-      final nameLen = bytes[offset + 26] | (bytes[offset + 27] << 8);
-      final extraLen = bytes[offset + 28] | (bytes[offset + 29] << 8);
-      final nameStart = offset + 30;
-      final nameEnd = nameStart + nameLen;
-      if (nameEnd + compSize > bytes.length) break;
-      final name = utf8.decode(bytes.sublist(nameStart, nameEnd), allowMalformed: true);
-      final dataStart = nameEnd + extraLen;
-      final dataEnd = dataStart + compSize;
-      if (compression == 0 && dataEnd <= bytes.length) {
-        entries[name] = bytes.sublist(dataStart, dataEnd);
-      }
-      offset = dataEnd;
-    }
-
-    final sharedStrings = <String>[];
-    final ssBytes = entries['xl/sharedStrings.xml'];
-    if (ssBytes != null) {
-      final ssXml = utf8.decode(ssBytes, allowMalformed: true);
-      final tMatches = RegExp(r'<t[^>]*>([\s\S]*?)</t>').allMatches(ssXml);
-      for (final m in tMatches) {
-        sharedStrings.add(_unescapeXml(m.group(1) ?? ''));
-      }
-    }
-
-    final sheetBytes =
-        entries['xl/worksheets/sheet1.xml'] ??
-        entries.entries
-            .firstWhere(
-              (e) => e.key.startsWith('xl/worksheets/sheet') && e.key.endsWith('.xml'),
-              orElse: () => MapEntry('', Uint8List(0)),
-            )
-            .value;
-
-    if (sheetBytes.isEmpty) {
-      throw const FormatException(
-        'Worksheet XML not found (save .xlsx uncompressed or export as .csv).',
-      );
-    }
-
-    final sheetXml = utf8.decode(sheetBytes, allowMalformed: true);
-    final rowMatches = RegExp(r'<row[^>]*>([\s\S]*?)</row>').allMatches(sheetXml);
-    final out = <List<String>>[];
-
-    for (final rowMatch in rowMatches) {
-      final rowXml = rowMatch.group(1) ?? '';
-      final cellMatches = RegExp(r'<c([^>]*)>([\s\S]*?)</c>').allMatches(rowXml);
-      final cells = <String>[];
-      for (final cellMatch in cellMatches) {
-        final attrs = cellMatch.group(1) ?? '';
-        final body = cellMatch.group(2) ?? '';
-        final isShared = RegExp(r'''t=["']s["']''').hasMatch(attrs);
-        final vMatch = RegExp(r'<v[^>]*>([\s\S]*?)</v>').firstMatch(body);
-        var val = _unescapeXml(vMatch?.group(1) ?? '');
-        if (isShared) {
-          final idx = int.tryParse(val);
-          if (idx != null && idx >= 0 && idx < sharedStrings.length) {
-            val = sharedStrings[idx];
+        for (final entry in archive.files) {
+          if (!entry.isFile) continue;
+          final lowerName = entry.name.toLowerCase().replaceAll('\\', '/');
+          if (lowerName.endsWith('sharedstrings.xml')) {
+            sharedStringsFile = entry;
+          } else if (lowerName.endsWith('.xml') &&
+              (lowerName.contains('worksheet') ||
+                  RegExp(r'sheet\d*\.xml$').hasMatch(lowerName))) {
+            worksheetFiles.add(entry);
           }
         }
-        cells.add(val.trim());
-      }
-      if (cells.any((c) => c.isNotEmpty)) {
-        out.add(cells);
-      }
-    }
-    return out;
-  }
 
-  static String _unescapeXml(String input) => input
-      .replaceAll('&amp;', '&')
-      .replaceAll('&lt;', '<')
-      .replaceAll('&gt;', '>')
-      .replaceAll('&quot;', '"')
-      .replaceAll('&apos;', "'");
+        worksheetFiles.sort(
+          (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+        );
 
-  List<List<String>> _parseCsvRows(String content) {
-    final lines = const LineSplitter().convert(content);
-    return lines
-        .where((line) => line.trim().isNotEmpty)
-        .map((line) => line.split(',').map((cell) => cell.trim()).toList())
-        .toList();
-  }
+        if (sharedStringsFile != null) {
+          final ssText = utf8.decode(
+            sharedStringsFile.content as List<int>,
+            allowMalformed: true,
+          );
+          final ssDoc = xml.XmlDocument.parse(ssText);
+          for (final si in ssDoc.findAllElements('si')) {
+            final texts = si
+                .findAllElements('t')
+                .map((node) => node.innerText)
+                .join();
+            sharedStrings.add(texts);
+          }
+        }
 
-  List<LoanFollowupRecord> _mapRowsToLoans(List<List<String>> rows) {
-    final headers = rows.first.map((h) => h.toLowerCase().trim()).toList();
-    int findCol(List<String> candidates, int fallback) {
-      for (var i = 0; i < headers.length; i++) {
-        for (final c in candidates) {
-          if (headers[i].contains(c)) return i;
+        if (worksheetFiles.isNotEmpty) {
+          final sheetXmlText = utf8.decode(
+            worksheetFiles.first.content as List<int>,
+            allowMalformed: true,
+          );
+          return _parseWorksheetXml(sheetXmlText, sharedStrings);
         }
       }
-      return fallback;
+    } catch (_) {
+      // Fall through to text/XML/CSV fallback below.
     }
 
-    final colCustomer = findCol(['customer', 'borrower', 'name'], 0);
-    final colAccount = findCol(['account', 'loan', 'id', 'acct'], 1);
-    final colDisbursed = findCol(['disburs', 'start', 'date'], 2);
-    final colMode = findCol(['mode', 'repay', 'freq', 'period'], 3);
-    final colRepaid = findCol(['repaid', 'paid', 'installment'], 4);
-    final colAmount = findCol(['balance', 'amount', 'outstand', 'principal'], 5);
-    final colOfficer = findCol(['officer', 'staff', 'employee', 'rm'], 6);
+    // 2. Fallback: raw text/XML/CSV content inside file
+    final decoded = utf8.decode(bytes, allowMalformed: true);
+    if (decoded.trimLeft().startsWith('<')) {
+      try {
+        final parsedXml = _parseWorksheetXml(decoded, const []);
+        if (parsedXml.isNotEmpty) return parsedXml;
+      } catch (_) {}
+    }
 
-    final out = <LoanFollowupRecord>[];
-    for (var i = 1; i < rows.length; i++) {
-      final r = rows[i];
-      String cellAt(int idx) => (idx >= 0 && idx < r.length) ? r[idx] : '';
+    final delimited = _parseDelimitedText(decoded);
+    if (delimited.isNotEmpty) return delimited;
 
-      final customer = cellAt(colCustomer);
-      final account = cellAt(colAccount);
-      final rawDate = cellAt(colDisbursed);
-      final disbDate = _parseFlexibleDate(rawDate) ?? _today;
-      final mode = RepaymentMode.fromString(cellAt(colMode));
-      final repaid = int.tryParse(cellAt(colRepaid)) ?? 0;
-      final amount = double.tryParse(
-            cellAt(colAmount).replaceAll(RegExp(r'[^0-9.-]'), ''),
+    throw Exception(
+      'Could not read .$ext workbook structure. Save/export your sheet as .xlsx or .csv and try again.',
+    );
+  }
+
+  List<List<String>> _parseWorksheetXml(
+    String xmlContent,
+    List<String> sharedStrings,
+  ) {
+    final doc = xml.XmlDocument.parse(xmlContent);
+    final rowsOut = <List<String>>[];
+
+    for (final rowElem in doc.findAllElements('row')) {
+      final rowValues = <String>[];
+      int expectedColIndex = 0;
+
+      for (final cellElem in rowElem.findAllElements('c')) {
+        final ref = cellElem.getAttribute('r') ?? '';
+        final colIdx = _excelColumnIndexFromRef(ref);
+        if (colIdx != null && colIdx > expectedColIndex) {
+          while (expectedColIndex < colIdx) {
+            rowValues.add('');
+            expectedColIndex++;
+          }
+        }
+
+        final cellType = cellElem.getAttribute('t') ?? '';
+        String valueText = '';
+
+        if (cellType == 'inlineStr') {
+          valueText = cellElem
+              .findAllElements('t')
+              .map((t) => t.innerText)
+              .join();
+        } else {
+          final rawVal = cellElem.getElement('v')?.innerText ?? '';
+          if (cellType == 's') {
+            final idx = int.tryParse(rawVal.trim());
+            if (idx != null && idx >= 0 && idx < sharedStrings.length) {
+              valueText = sharedStrings[idx];
+            } else {
+              valueText = rawVal;
+            }
+          } else if (cellType == 'b') {
+            valueText = rawVal.trim() == '1' ? 'TRUE' : 'FALSE';
+          } else {
+            valueText = rawVal;
+          }
+        }
+
+        rowValues.add(valueText.trim());
+        expectedColIndex++;
+      }
+
+      if (rowValues.any((c) => c.isNotEmpty)) {
+        rowsOut.add(rowValues);
+      }
+    }
+
+    return rowsOut;
+  }
+
+  int? _excelColumnIndexFromRef(String cellRef) {
+    final lettersMatch = RegExp(r'^([A-Za-z]+)').firstMatch(cellRef.trim());
+    if (lettersMatch == null) return null;
+    final letters = lettersMatch.group(1)!.toUpperCase();
+    int index = 0;
+    for (int i = 0; i < letters.length; i++) {
+      index = index * 26 + (letters.codeUnitAt(i) - 64);
+    }
+    return index - 1;
+  }
+
+  List<List<String>> _parseDelimitedText(String rawText) {
+    final lines = rawText.split(RegExp(r'\r?\n'));
+    String delimiter = ',';
+    for (final line in lines) {
+      if (line.trim().isEmpty) continue;
+      if (line.contains('\t')) {
+        delimiter = '\t';
+      } else if (line.contains(';') && !line.contains(',')) {
+        delimiter = ';';
+      } else {
+        delimiter = ',';
+      }
+      break;
+    }
+
+    final rows = <List<String>>[];
+    final currentRow = <String>[];
+    final buf = StringBuffer();
+    bool inQuotes = false;
+
+    for (int i = 0; i < rawText.length; i++) {
+      final ch = rawText[i];
+      if (inQuotes) {
+        if (ch == '"') {
+          if (i + 1 < rawText.length && rawText[i + 1] == '"') {
+            buf.write('"');
+            i++;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          buf.write(ch);
+        }
+      } else {
+        if (ch == '"') {
+          inQuotes = true;
+        } else if (ch == delimiter) {
+          currentRow.add(buf.toString().trim());
+          buf.clear();
+        } else if (ch == '\r') {
+          // skip
+        } else if (ch == '\n') {
+          currentRow.add(buf.toString().trim());
+          buf.clear();
+          if (currentRow.any((c) => c.isNotEmpty)) {
+            rows.add(List<String>.from(currentRow));
+          }
+          currentRow.clear();
+        } else {
+          buf.write(ch);
+        }
+      }
+    }
+
+    if (buf.isNotEmpty || currentRow.isNotEmpty) {
+      currentRow.add(buf.toString().trim());
+      if (currentRow.any((c) => c.isNotEmpty)) {
+        rows.add(List<String>.from(currentRow));
+      }
+    }
+
+    return rows;
+  }
+
+  List<LoanFollowupRecord> _buildRecordsFromRows(List<List<String>> rows) {
+    if (rows.length < 2) return [];
+
+    final headers = rows.first.map(_normalizeKey).toList();
+    int colIndex(List<String> candidates, int defaultIdx) {
+      for (int i = 0; i < headers.length; i++) {
+        if (candidates.contains(headers[i])) return i;
+      }
+      return defaultIdx < headers.length ? defaultIdx : -1;
+    }
+
+    final snoCol = colIndex(['sno', 's_no', 'sl_no', 'no', 'serial_no'], 0);
+    final nameCol = colIndex([
+      'borrower_name',
+      'borrower',
+      'customer_name',
+      'customer',
+      'name',
+    ], 1);
+    final loanAmtCol = colIndex([
+      'loan_amount',
+      'principal',
+      'principal_amount',
+      'loan',
+      'amount',
+    ], 2);
+    final startDateCol = colIndex([
+      'starting_date',
+      'start_date',
+      'disbursement_date',
+      'disbursed_date',
+      'date',
+    ], 3);
+    final tenureCol = colIndex([
+      'tenure',
+      'tenure_months',
+      'term',
+      'loan_term',
+      'period',
+    ], 4);
+    final modeCol = colIndex([
+      'repayment_mode',
+      'mode',
+      'repayment_frequency',
+      'frequency',
+      'schedule',
+    ], 5);
+    final repAmtCol = colIndex([
+      'repayment_amount',
+      'installment_amount',
+      'installment',
+      'emi',
+      'due_amount',
+    ], 6);
+    final paidCol = colIndex([
+      'pa_np',
+      'paid_status',
+      'payment_status',
+      'paid',
+      'status',
+    ], -1);
+
+    final today = DateTime.now();
+    final list = <LoanFollowupRecord>[];
+
+    for (int r = 1; r < rows.length; r++) {
+      final row = rows[r];
+      String getCell(int idx) => (idx >= 0 && idx < row.length) ? row[idx] : '';
+
+      final borrower = getCell(nameCol).trim();
+      if (borrower.isEmpty) continue;
+
+      final sno = int.tryParse(
+            getCell(snoCol).replaceAll(RegExp(r'[^0-9]'), ''),
           ) ??
-          0;
-      final officer = cellAt(colOfficer);
+          list.length + 1;
 
-      if (customer.isEmpty && account.isEmpty) continue;
+      final loanAmount = _parseNumber(getCell(loanAmtCol));
+      final startDate = _parseFlexibleDate(getCell(startDateCol)) ?? today;
 
-      out.add(
+      final rawTenure = getCell(tenureCol).trim();
+      final isYears = rawTenure.toLowerCase().contains('year') ||
+          rawTenure.toLowerCase().contains('yr') ||
+          rawTenure.toLowerCase().endsWith('y');
+      final tenureNum = int.tryParse(
+            rawTenure.replaceAll(RegExp(r'[^0-9]'), ''),
+          ) ??
+          12;
+
+      final mode = RepaymentFrequency.parse(getCell(modeCol));
+      final repaymentAmount = _parseNumber(getCell(repAmtCol));
+
+      final paidRaw = getCell(paidCol).trim().toLowerCase();
+      final isPaidFromSheet = paidRaw == 'pa' ||
+          paidRaw == 'paid' ||
+          paidRaw == 'yes' ||
+          paidRaw == 'true' ||
+          paidRaw == '1';
+
+      list.add(
         LoanFollowupRecord(
-          id: 'loan-$i-${account.isEmpty ? customer : account}',
-          customerName: customer.isEmpty ? 'Unknown Customer' : customer,
-          accountNumber: account.isEmpty ? 'LN-$i' : account,
-          disbursementDate: disbDate,
+          serialNo: sno,
+          borrowerName: borrower,
+          loanAmount: loanAmount,
+          startingDate: startDate,
+          tenureValue: tenureNum,
+          tenureUnitLabel: isYears ? 'Y' : 'M',
           repaymentMode: mode,
-          repaidCount: repaid < 0 ? 0 : repaid,
-          outstandingAmount: amount,
-          officerName: officer,
+          repaymentAmount: repaymentAmount,
+          settledInstallments: isPaidFromSheet ? 1 : 0,
+          isPaidActivePeriod: isPaidFromSheet,
         ),
       );
     }
-    return out;
+
+    return list;
+  }
+
+  String _normalizeKey(String input) {
+    return input
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
+        .replaceAll(RegExp(r'^_+|_+$'), '');
+  }
+
+  double _parseNumber(String raw) {
+    final cleaned = raw.replaceAll(RegExp(r'[^0-9.\-]'), '');
+    return double.tryParse(cleaned) ?? 0.0;
   }
 
   DateTime? _parseFlexibleDate(String raw) {
     final s = raw.trim();
     if (s.isEmpty) return null;
 
-    // Excel serial date number (days since 1899-12-30)
-    final serial = double.tryParse(s);
-    if (serial != null && serial > 20000 && serial < 90000) {
-      return DateTime(1899, 12, 30).add(Duration(days: serial.round()));
+    // Handle Excel serial date numbers (days since 1899-12-30)
+    final numeric = double.tryParse(s);
+    if (numeric != null && numeric > 20000 && numeric < 80000) {
+      final epoch = DateTime(1899, 12, 30);
+      final dt = epoch.add(Duration(days: numeric.floor()));
+      return DateTime(dt.year, dt.month, dt.day);
     }
 
     final iso = DateTime.tryParse(s);
     if (iso != null) return DateTime(iso.year, iso.month, iso.day);
 
-    final parts = s.split(RegExp(r'[/\-.]'));
-    if (parts.length == 3) {
-      final a = int.tryParse(parts[0]);
-      final b = int.tryParse(parts[1]);
-      final c = int.tryParse(parts[2]);
-      if (a != null && b != null && c != null) {
-        if (parts[0].length == 4) {
-          return DateTime(a, b, c);
-        }
-        final year = c < 100 ? 2000 + c : c;
-        // Support DD/MM/YYYY and MM/DD/YYYY
-        if (b > 12 && a <= 12) return DateTime(year, a, b);
-        return DateTime(year, b, a);
-      }
+    final patterns = [
+      'yyyy-MM-dd',
+      'MM/dd/yyyy',
+      'dd/MM/yyyy',
+      'yyyy/MM/dd',
+      'dd-MM-yyyy',
+      'MM-dd-yyyy',
+      'MMM dd, yyyy',
+      'dd MMM yyyy',
+    ];
+    for (final p in patterns) {
+      try {
+        final d = DateFormat(p).parseStrict(s);
+        return DateTime(d.year, d.month, d.day);
+      } catch (_) {}
     }
     return null;
   }
 
-  String _formatDate(DateTime d) {
-    final mm = d.month.toString().padLeft(2, '0');
-    final dd = d.day.toString().padLeft(2, '0');
-    return '${d.year}-$mm-$dd';
-  }
-
-  Color _bucketColor(LoanBucket b) {
-    switch (b) {
-      case LoanBucket.normal:
-        return const Color(0xFF1B7A43);
-      case LoanBucket.pass:
-        return const Color(0xFF1E6BB8);
-      case LoanBucket.specialMention:
-        return _orange;
-      case LoanBucket.npl:
-        return const Color(0xFFC62828);
+  Color _badgeColor(String status) {
+    switch (status) {
+      case 'Normal':
+        return Colors.green.shade700;
+      case 'Pass':
+        return Colors.amber.shade900;
+      case 'SM':
+        return Colors.deepOrange.shade700;
+      case 'NPL':
+        return Colors.red.shade700;
+      default:
+        return AppTheme.primary;
     }
-  }
-
-  String _countdownText(LoanFollowupRecord loan) {
-    final delta = loan.daysUntilDue(_today);
-    if (delta > 0) {
-      return '$delta day${delta == 1 ? '' : 's'} until repayment';
-    }
-    if (delta == 0) {
-      return 'Repayment due today';
-    }
-    return '${delta.abs()} day${delta.abs() == 1 ? '' : 's'} overdue';
   }
 
   @override
   Widget build(BuildContext context) {
-    final today = _today;
-    final visible = _filteredLoans;
+    final now = DateTime.now();
+    final rows = _visibleRecords;
+
+    final normalCount =
+        _records.where((r) => r.classificationStatus(now) == 'Normal').length;
+    final arrearsCount = _records.where((r) => r.isInArrears(now)).length;
+    final passCount =
+        _records.where((r) => r.classificationStatus(now) == 'Pass').length;
+    final smCount =
+        _records.where((r) => r.classificationStatus(now) == 'SM').length;
+    final nplCount =
+        _records.where((r) => r.classificationStatus(now) == 'NPL').length;
 
     return Scaffold(
-      backgroundColor: _bg,
+      backgroundColor: AppTheme.backgroundLight,
       appBar: AppBar(
-        backgroundColor: _navy,
+        backgroundColor: AppTheme.primary,
         foregroundColor: Colors.white,
-        title: Text(
+        title: const Text(
           'Loan Followup',
-          style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w800),
+          style: TextStyle(fontWeight: FontWeight.w700),
         ),
         actions: [
           TextButton.icon(
-            onPressed: _importSpreadsheet,
-            icon: const Icon(Icons.upload_file_rounded, color: Colors.white),
+            onPressed: _isLoadingFile ? null : _handleUploadSheet,
+            icon: const Icon(
+              Icons.upload_file_rounded,
+              color: Colors.white,
+              size: 18,
+            ),
             label: const Text(
               'Upload Sheet',
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ),
         ],
       ),
-      body: Column(
-        children: [
-          Container(
-            width: double.infinity,
-            color: Colors.white,
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  _statusMessage,
-                  style: const TextStyle(fontSize: 12.5, color: Colors.black87),
-                ),
-                const SizedBox(height: 10),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      _filterChip(null, 'All (${_loans.length})'),
-                      const SizedBox(width: 8),
-                      _filterChip(
-                        LoanBucket.normal,
-                        'Normal (${_countFor(LoanBucket.normal)})',
-                      ),
-                      const SizedBox(width: 8),
-                      _filterChip(
-                        LoanBucket.pass,
-                        'Pass 0-30d (${_countFor(LoanBucket.pass)})',
-                      ),
-                      const SizedBox(width: 8),
-                      _filterChip(
-                        LoanBucket.specialMention,
-                        'Special Mention 31-89d (${_countFor(LoanBucket.specialMention)})',
-                      ),
-                      const SizedBox(width: 8),
-                      _filterChip(
-                        LoanBucket.npl,
-                        'NPL 90d+ (${_countFor(LoanBucket.npl)})',
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  onChanged: (v) => setState(() => _searchQuery = v),
-                  decoration: InputDecoration(
-                    hintText: 'Search customer, loan/account ID, or officer...',
-                    prefixIcon: const Icon(Icons.search_rounded),
-                    isDense: true,
-                    filled: true,
-                    fillColor: _bg,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(10),
-                      borderSide: BorderSide.none,
-                    ),
-                  ),
-                ),
-              ],
+      body: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _buildSummaryChips(
+              total: _records.length,
+              normal: normalCount,
+              arrears: arrearsCount,
+              pass: passCount,
+              sm: smCount,
+              npl: nplCount,
             ),
-          ),
-          Expanded(
-            child: visible.isEmpty
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.account_balance_wallet_outlined,
-                            size: 48,
-                            color: _navy,
-                          ),
-                          const SizedBox(height: 12),
-                          const Text(
-                            'No loan records match the current view. Tap "Upload Sheet" to import your Excel or CSV file.',
-                            textAlign: TextAlign.center,
-                          ),
-                          const SizedBox(height: 14),
-                          ElevatedButton.icon(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: _orange,
-                              foregroundColor: Colors.white,
-                            ),
-                            onPressed: _importSpreadsheet,
-                            icon: const Icon(Icons.upload_file_rounded),
-                            label: const Text('Upload Excel / CSV'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.all(12),
-                    itemCount: visible.length,
-                    itemBuilder: (context, index) {
-                      final loan = visible[index];
-                      final b = loan.bucket(today);
-                      final due = loan.nextDueDate();
-                      final badgeColor = _bucketColor(b);
-
-                      return Card(
-                        margin: const EdgeInsets.only(bottom: 10),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.all(14),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      '${loan.customerName} (${loan.accountNumber})',
-                                      style: GoogleFonts.plusJakartaSans(
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w800,
-                                        color: _navy,
-                                      ),
-                                    ),
-                                  ),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 4,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: badgeColor.withValues(alpha: 0.14),
-                                      borderRadius: BorderRadius.circular(20),
-                                      border: Border.all(color: badgeColor),
-                                    ),
-                                    child: Text(
-                                      b.label,
-                                      style: TextStyle(
-                                        color: badgeColor,
-                                        fontWeight: FontWeight.w800,
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                'Disbursed: ${_formatDate(loan.disbursementDate)}  •  Mode: ${loan.repaymentMode.label}  •  Paid cycles: ${loan.repaidCount}',
-                                style: const TextStyle(fontSize: 12.5),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'Next Due: ${_formatDate(due)}  •  ${_countdownText(loan)}',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                  color: badgeColor,
-                                ),
-                              ),
-                              const Divider(height: 18),
-                              Row(
-                                children: [
-                                  Checkbox(
-                                    value: false,
-                                    activeColor: _orange,
-                                    onChanged: (_) {
-                                      setState(() {
-                                        loan.markRepaid(today);
-                                        _statusMessage =
-                                            'Marked repayment #${loan.repaidCount} for ${loan.customerName}. Next due: ${_formatDate(loan.nextDueDate())}.';
-                                      });
-                                    },
-                                  ),
-                                  Expanded(
-                                    child: GestureDetector(
-                                      onTap: () {
-                                        setState(() {
-                                          loan.markRepaid(today);
-                                          _statusMessage =
-                                              'Marked repayment #${loan.repaidCount} for ${loan.customerName}. Next due: ${_formatDate(loan.nextDueDate())}.';
-                                        });
-                                      },
-                                      child: const Text(
-                                        'Tick as Repaid (advances to next cycle from disbursement date)',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.w600,
-                                          fontSize: 13,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-          ),
-        ],
+            const SizedBox(height: 10),
+            _buildSearchAndFilter(),
+            if (_loadedFileName != null || _uploadError != null) ...[
+              const SizedBox(height: 8),
+              _buildStatusBanner(),
+            ],
+            const SizedBox(height: 10),
+            Expanded(
+              child: rows.isEmpty
+                  ? _buildEmptyCard()
+                  : _buildLoanDataTable(rows, now),
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _filterChip(LoanBucket? bucket, String label) {
-    final active = _selectedFilter == bucket;
-    return ChoiceChip(
-      label: Text(label),
-      selected: active,
-      selectedColor: _navy,
-      labelStyle: TextStyle(
-        color: active ? Colors.white : Colors.black87,
-        fontWeight: FontWeight.w700,
-        fontSize: 12,
+  Widget _buildSummaryChips({
+    required int total,
+    required int normal,
+    required int arrears,
+    required int pass,
+    required int sm,
+    required int npl,
+  }) {
+    Widget buildChip(String label, int count, Color color) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: color.withAlpha(20),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: color.withAlpha(90)),
+        ),
+        child: Text(
+          '$label ($count)',
+          style: TextStyle(
+            color: color,
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      );
+    }
+
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        buildChip('All', total, AppTheme.primary),
+        buildChip('Normal', normal, Colors.green.shade700),
+        buildChip('Arrears', arrears, Colors.red.shade700),
+        buildChip('Pass 0-30d', pass, Colors.amber.shade900),
+        buildChip('SM 31-90d', sm, Colors.deepOrange.shade700),
+        buildChip('NPL >90d', npl, Colors.red.shade800),
+      ],
+    );
+  }
+
+  Widget _buildSearchAndFilter() {
+    const filterOptions = ['All', 'Normal', 'Arrears', 'Pass', 'SM', 'NPL'];
+    return Row(
+      children: [
+        Expanded(
+          child: TextField(
+            decoration: InputDecoration(
+              hintText: 'Search borrower, S.No, mode, or status...',
+              prefixIcon: const Icon(Icons.search_rounded, size: 20),
+              isDense: true,
+              filled: true,
+              fillColor: Colors.white,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 10,
+              ),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: BorderSide(color: AppTheme.primary.withAlpha(50)),
+              ),
+            ),
+            onChanged: (value) => setState(() => _searchText = value),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: AppTheme.primary.withAlpha(50)),
+          ),
+          child: DropdownButton<String>(
+            value: _selectedFilter,
+            underline: const SizedBox.shrink(),
+            items: filterOptions
+                .map(
+                  (f) => DropdownMenuItem<String>(
+                    value: f,
+                    child: Text(
+                      f,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                )
+                .toList(),
+            onChanged: (val) {
+              if (val != null) setState(() => _selectedFilter = val);
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStatusBanner() {
+    if (_uploadError != null) {
+      return Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: Colors.red.withAlpha(18),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: Colors.red.withAlpha(90)),
+        ),
+        child: Text(
+          _uploadError!,
+          style: TextStyle(
+            color: Colors.red.shade800,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppTheme.primary.withAlpha(14),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppTheme.primary.withAlpha(50)),
       ),
-      onSelected: (_) => setState(() => _selectedFilter = bucket),
+      child: Text(
+        'Loaded sheet: $_loadedFileName (${_records.length} borrowers, max 50 MB)',
+        style: TextStyle(
+          color: AppTheme.primaryDark,
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmptyCard() {
+    return Center(
+      child: Container(
+        padding: const EdgeInsets.all(24),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppTheme.primary.withAlpha(35)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.account_balance_wallet_outlined,
+              size: 46,
+              color: AppTheme.primary,
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'No loan records match the current view. Tap "Upload Sheet" to import your Excel or CSV file.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+            ),
+            const SizedBox(height: 14),
+            ElevatedButton.icon(
+              onPressed: _isLoadingFile ? null : _handleUploadSheet,
+              icon: const Icon(Icons.upload_file_rounded, size: 18),
+              label: Text(
+                _isLoadingFile ? 'Uploading...' : 'Upload Excel / CSV (Up to 50 MB)',
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.accent,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 12,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLoanDataTable(List<LoanFollowupRecord> rows, DateTime now) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppTheme.primary.withAlpha(45)),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: SingleChildScrollView(
+          child: DataTable(
+            headingRowColor: WidgetStateProperty.all(
+              AppTheme.primary.withAlpha(18),
+            ),
+            columnSpacing: 16,
+            columns: const [
+              DataColumn(label: Text('S.No')),
+              DataColumn(label: Text('Borrower Name')),
+              DataColumn(label: Text('Loan Amount')),
+              DataColumn(label: Text('Starting Date')),
+              DataColumn(label: Text('Tenure')),
+              DataColumn(label: Text('Repayment Mode')),
+              DataColumn(label: Text('Repayment Amount')),
+              DataColumn(label: Text('Status')),
+              DataColumn(label: Text('Dues Date (Days after repayment date)')),
+            ],
+            rows: rows.map((rec) {
+              final status = rec.classificationStatus(now);
+              final arrears = rec.isInArrears(now);
+              final color = _badgeColor(status);
+              final pa = rec.paTicked(now);
+              final np = rec.npTicked(now);
+              final daysAfter = rec.daysAfterDueDate(now);
+
+              return DataRow(
+                cells: [
+                  DataCell(Text(rec.serialNo.toString())),
+                  DataCell(
+                    Text(
+                      rec.borrowerName,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  DataCell(Text(_moneyFormat.format(rec.loanAmount))),
+                  DataCell(Text(_dateFormat.format(rec.startingDate))),
+                  DataCell(Text('${rec.tenureValue}${rec.tenureUnitLabel}')),
+                  DataCell(Text(rec.repaymentMode.label)),
+                  DataCell(Text(_moneyFormat.format(rec.repaymentAmount))),
+                  DataCell(
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: color.withAlpha(22),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: color.withAlpha(110)),
+                          ),
+                          child: Text(
+                            arrears ? '$status · Arrears' : status,
+                            style: TextStyle(
+                              color: color,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        _tickBox(
+                          label: 'Pa',
+                          isTicked: pa,
+                          color: Colors.green.shade700,
+                          onTap: () {
+                            setState(() {
+                              rec.onTickPa(now);
+                            });
+                          },
+                        ),
+                        const SizedBox(width: 4),
+                        _tickBox(
+                          label: 'Np',
+                          isTicked: np,
+                          color: Colors.red.shade700,
+                          onTap: () {
+                            setState(() {
+                              rec.onTickNp();
+                            });
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                  DataCell(
+                    Text(
+                      rec.duesDateColumnText(now),
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        color: daysAfter > 0
+                            ? Colors.red.shade700
+                            : Colors.green.shade800,
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            }).toList(),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _tickBox({
+    required String label,
+    required bool isTicked,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(5),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        decoration: BoxDecoration(
+          color: isTicked ? color.withAlpha(25) : Colors.grey.shade100,
+          borderRadius: BorderRadius.circular(5),
+          border: Border.all(
+            color: isTicked ? color : Colors.grey.shade400,
+            width: isTicked ? 1.5 : 1,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              isTicked
+                  ? Icons.check_box_rounded
+                  : Icons.check_box_outline_blank_rounded,
+              size: 15,
+              color: isTicked ? color : Colors.grey.shade600,
+            ),
+            const SizedBox(width: 2),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: isTicked ? color : Colors.grey.shade700,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
