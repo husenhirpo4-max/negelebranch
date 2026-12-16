@@ -1,9 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
-import 'dart:xml' as xml;
 
 import 'package:archive/archive.dart';
-import 'package:excel2003/excel2003.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -82,13 +80,7 @@ class LoanFollowupRecord {
   final RepaymentFrequency repaymentMode;
   final double repaymentAmount;
 
-  /// Number of installments treated as paid/settled for this loan.
-  /// On first upload, defaults to 0 so no double-repayment or phantom
-  /// settlement is assumed unless explicitly marked paid.
   int settledInstallments;
-
-  /// Tracks whether the active installment is explicitly marked Paid (Pa)
-  /// or Not Paid (Np).
   bool isPaidActivePeriod;
 
   LoanFollowupRecord({
@@ -115,8 +107,6 @@ class LoanFollowupRecord {
     return DateTime(year, month, day);
   }
 
-  /// Adds [installmentNumber] (1-based) to [startingDate] according to
-  /// [repaymentMode] without double-counting.
   DateTime dueDateForInstallment(int installmentNumber) {
     final n = installmentNumber < 1 ? 1 : installmentNumber;
     final start = _dateOnly(startingDate);
@@ -161,17 +151,8 @@ class LoanFollowupRecord {
     }
   }
 
-  /// Active installment number (1-based) evaluated against [referenceDate].
-  /// Advances cleanly across settled installments while respecting tenure.
   int activeInstallmentNumber(DateTime referenceDate) {
-    final today = _dateOnly(referenceDate);
-    final start = _dateOnly(startingDate);
     final maxInst = maxInstallments;
-
-    if (!today.isAfter(start)) {
-      return (settledInstallments + 1).clamp(1, maxInst);
-    }
-
     return (settledInstallments + 1).clamp(1, maxInst);
   }
 
@@ -179,20 +160,12 @@ class LoanFollowupRecord {
     return dueDateForInstallment(activeInstallmentNumber(referenceDate));
   }
 
-  /// Positive = days AFTER repayment due date (count up).
-  /// Negative = days BEFORE repayment due date (count down).
   int daysAfterDueDate(DateTime referenceDate) {
     final today = _dateOnly(referenceDate);
     final due = _dateOnly(activeRepaymentDueDate(today));
     return today.difference(due).inDays;
   }
 
-  /// Status classification:
-  /// - `'Normal'` when repayment date is not yet due (`daysAfterDueDate < 0`)
-  ///   or when the current period is marked paid (`isPaidActivePeriod`).
-  /// - `'Pass'` when due/passed from 0 to 30 days (`0 <= days <= 30`) and unpaid.
-  /// - `'SM'` (Special Mention) when passed 31 to 90 days (`31 <= days <= 90`) and unpaid.
-  /// - `'NPL'` (Non-Performing Loan) when passed above 90 days (`days > 90`) and unpaid.
   String classificationStatus(DateTime referenceDate) {
     final days = daysAfterDueDate(referenceDate);
     if (days < 0) {
@@ -210,14 +183,11 @@ class LoanFollowupRecord {
     return 'NPL';
   }
 
-  /// Any loan whose repayment date is due/passed and not paid is in Arrears.
   bool isInArrears(DateTime referenceDate) {
     final days = daysAfterDueDate(referenceDate);
     return days >= 0 && !isPaidActivePeriod;
   }
 
-  /// `Pa` (Paid) tick box:
-  /// Checked when counting down before due date (`days < 0`) or when marked paid.
   bool paTicked(DateTime referenceDate) {
     if (daysAfterDueDate(referenceDate) < 0) {
       return true;
@@ -225,12 +195,8 @@ class LoanFollowupRecord {
     return isPaidActivePeriod;
   }
 
-  /// `Np` (Not Paid) tick box:
-  /// Always opposite of `Pa` so ticking `Pa` clears `Np` and vice versa.
   bool npTicked(DateTime referenceDate) => !paTicked(referenceDate);
 
-  /// User ticks `Pa`: clears `Np`, marks current period paid, advances
-  /// settled installments within tenure, and recalculates due date/status.
   void onTickPa() {
     final maxInst = maxInstallments;
     if (settledInstallments < maxInst) {
@@ -239,8 +205,6 @@ class LoanFollowupRecord {
     isPaidActivePeriod = true;
   }
 
-  /// User ticks `Np`: clears `Pa`, marks current period unpaid, and restores
-  /// overdue/arrears tracking on the current repayment date.
   void onTickNp() {
     isPaidActivePeriod = false;
     if (settledInstallments > 0) {
@@ -355,10 +319,8 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       final ext = (file.extension ?? '').toLowerCase();
       final List<List<String>> tableRows;
 
-      if (ext == 'xls') {
-        tableRows = _parseXlsOrFallback(bytes, ext);
-      } else if (ext == 'xlsx') {
-        tableRows = _parseXlsxOrFallback(bytes, ext);
+      if (ext == 'xlsx' || ext == 'xls') {
+        tableRows = _parseSpreadsheetBytes(bytes, ext);
       } else {
         tableRows = _parseDelimitedText(utf8.decode(bytes, allowMalformed: true));
       }
@@ -385,40 +347,11 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     }
   }
 
-  /// Parses legacy `.xls` (BIFF8 via `excel2003`) with fallback to `.xlsx` ZIP,
-  /// XML, or delimited text (since some exported `.xls` files are actually XML/HTML/CSV).
-  List<List<String>> _parseXlsOrFallback(Uint8List bytes, String ext) {
-    try {
-      final dynamic xlsDoc = Excel2003.fromBytes(bytes);
-      final dynamic sheets = xlsDoc.sheets;
-      if (sheets != null && sheets.isNotEmpty) {
-        final dynamic firstSheet = sheets.values.first;
-        final List<List<String>> out = [];
-        final int maxRows = (firstSheet.maxRows as int?) ?? 0;
-        final int maxCols = (firstSheet.maxCols as int?) ?? 0;
-        for (int r = 0; r < maxRows; r++) {
-          final List<String> rowCells = [];
-          for (int c = 0; c < maxCols; c++) {
-            final cell = firstSheet.cell(r, c);
-            final val = cell?.value;
-            rowCells.add(val == null ? '' : val.toString().trim());
-          }
-          if (rowCells.any((cell) => cell.isNotEmpty)) {
-            out.add(rowCells);
-          }
-        }
-        if (out.isNotEmpty) return out;
-      }
-    } catch (_) {
-      // Fall through to xlsx/xml/text fallback
-    }
-
-    return _parseXlsxOrFallback(bytes, ext);
-  }
-
-  /// Parses `.xlsx` ZIP archives flexibly (any worksheet XML path + sharedStrings),
-  /// with fallback to raw XML or CSV/TSV text.
-  List<List<String>> _parseXlsxOrFallback(Uint8List bytes, String ext) {
+  /// Pure-Dart cross-platform parser (Web + Mobile) supporting:
+  /// - `.xlsx` ZIP archives with any worksheet XML path and `sharedStrings`
+  /// - HTML/XML table exports saved with `.xls` or `.xlsx` extension
+  /// - CSV/TSV/text fallback
+  List<List<String>> _parseSpreadsheetBytes(Uint8List bytes, String ext) {
     try {
       final archive = ZipDecoder().decodeBytes(bytes, verify: false);
       if (archive.isNotEmpty) {
@@ -447,14 +380,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
             sharedStringsFile.content as List<int>,
             allowMalformed: true,
           );
-          final ssDoc = xml.XmlDocument.parse(ssText);
-          for (final si in ssDoc.findAllElements('si')) {
-            final texts = si
-                .findAllElements('t')
-                .map((node) => node.innerText)
-                .join();
-            sharedStrings.add(texts);
-          }
+          sharedStrings.addAll(_extractSharedStrings(ssText));
         }
 
         if (worksheetFiles.isNotEmpty) {
@@ -462,43 +388,83 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
             worksheetFiles.first.content as List<int>,
             allowMalformed: true,
           );
-          return _parseWorksheetXml(sheetXmlText, sharedStrings);
+          final parsed = _extractWorksheetRows(sheetXmlText, sharedStrings);
+          if (parsed.isNotEmpty) return parsed;
         }
       }
     } catch (_) {
-      // Fall through to raw XML/CSV fallback
+      // Fall through to XML/HTML/CSV fallback
     }
 
     final decoded = utf8.decode(bytes, allowMalformed: true);
-    if (decoded.trimLeft().startsWith('<')) {
-      try {
-        final parsedXml = _parseWorksheetXml(decoded, const []);
-        if (parsedXml.isNotEmpty) return parsedXml;
-      } catch (_) {}
-    }
+    final xmlRows = _extractWorksheetRows(decoded, const []);
+    if (xmlRows.isNotEmpty) return xmlRows;
+
+    final htmlRows = _extractHtmlTableRows(decoded);
+    if (htmlRows.isNotEmpty) return htmlRows;
 
     final delimited = _parseDelimitedText(decoded);
     if (delimited.isNotEmpty) return delimited;
 
     throw Exception(
-      'Could not read .$ext workbook. Please export/save the sheet as .xlsx or .csv and try again.',
+      'Could not read .$ext file. Please export or save your sheet as .xlsx or .csv and try again.',
     );
   }
 
-  List<List<String>> _parseWorksheetXml(
-    String xmlContent,
+  List<String> _extractSharedStrings(String xmlText) {
+    final results = <String>[];
+    final siRegex = RegExp(r'<si\b[^>]*>([\s\S]*?)</si>', caseSensitive: false);
+    final tRegex = RegExp(r'<t\b[^>]*>([\s\S]*?)</t>', caseSensitive: false);
+
+    for (final siMatch in siRegex.allMatches(xmlText)) {
+      final body = siMatch.group(1) ?? '';
+      final buf = StringBuffer();
+      for (final tMatch in tRegex.allMatches(body)) {
+        buf.write(_decodeXmlEntities(tMatch.group(1) ?? ''));
+      }
+      results.add(buf.toString());
+    }
+    return results;
+  }
+
+  List<List<String>> _extractWorksheetRows(
+    String xmlText,
     List<String> sharedStrings,
   ) {
-    final doc = xml.XmlDocument.parse(xmlContent);
     final rowsOut = <List<String>>[];
+    final rowRegex = RegExp(
+      r'<(?:[a-zA-Z0-9_]+:)?row\b[^>]*>([\s\S]*?)</(?:[a-zA-Z0-9_]+:)?row>',
+      caseSensitive: false,
+    );
+    final cellRegex = RegExp(
+      r'<(?:[a-zA-Z0-9_]+:)?c\b([^>]*)>([\s\S]*?)</(?:[a-zA-Z0-9_]+:)?c>',
+      caseSensitive: false,
+    );
+    final attrRegex = RegExp(r'''([a-zA-Z0-9_:]+)\s*=\s*["']([^"']*)["']''');
+    final vRegex = RegExp(
+      r'<(?:[a-zA-Z0-9_]+:)?v\b[^>]*>([\s\S]*?)</(?:[a-zA-Z0-9_]+:)?v>',
+      caseSensitive: false,
+    );
+    final tRegex = RegExp(
+      r'<(?:[a-zA-Z0-9_]+:)?t\b[^>]*>([\s\S]*?)</(?:[a-zA-Z0-9_]+:)?t>',
+      caseSensitive: false,
+    );
 
-    for (final rowElem in doc.findAllElements('row')) {
+    for (final rowMatch in rowRegex.allMatches(xmlText)) {
+      final rowBody = rowMatch.group(1) ?? '';
       final rowValues = <String>[];
       int expectedColIndex = 0;
 
-      for (final cellElem in rowElem.findAllElements('c')) {
-        final ref = cellElem.getAttribute('r') ?? '';
-        final colIdx = _excelColumnIndexFromRef(ref);
+      for (final cellMatch in cellRegex.allMatches(rowBody)) {
+        final attrsStr = cellMatch.group(1) ?? '';
+        final cellBody = cellMatch.group(2) ?? '';
+
+        final attrs = <String, String>{};
+        for (final m in attrRegex.allMatches(attrsStr)) {
+          attrs[m.group(1)!.toLowerCase()] = m.group(2)!;
+        }
+
+        final colIdx = _excelColumnIndexFromRef(attrs['r'] ?? '');
         if (colIdx != null && colIdx > expectedColIndex) {
           while (expectedColIndex < colIdx) {
             rowValues.add('');
@@ -506,31 +472,31 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           }
         }
 
-        final cellType = cellElem.getAttribute('t') ?? '';
-        String valueText = '';
+        final cellType = (attrs['t'] ?? '').toLowerCase();
+        String val = '';
 
-        if (cellType == 'inlineStr') {
-          valueText = cellElem
-              .findAllElements('t')
-              .map((t) => t.innerText)
-              .join();
+        if (cellType == 'inlinestr') {
+          final buf = StringBuffer();
+          for (final tm in tRegex.allMatches(cellBody)) {
+            buf.write(_decodeXmlEntities(tm.group(1) ?? ''));
+          }
+          val = buf.toString();
         } else {
-          final rawVal = cellElem.getElement('v')?.innerText ?? '';
+          final rawV = vRegex.firstMatch(cellBody)?.group(1) ?? '';
+          final decodedV = _decodeXmlEntities(rawV).trim();
           if (cellType == 's') {
-            final idx = int.tryParse(rawVal.trim());
-            if (idx != null && idx >= 0 && idx < sharedStrings.length) {
-              valueText = sharedStrings[idx];
-            } else {
-              valueText = rawVal;
-            }
+            final idx = int.tryParse(decodedV);
+            val = (idx != null && idx >= 0 && idx < sharedStrings.length)
+                ? sharedStrings[idx]
+                : decodedV;
           } else if (cellType == 'b') {
-            valueText = rawVal.trim() == '1' ? 'TRUE' : 'FALSE';
+            val = decodedV == '1' ? 'TRUE' : 'FALSE';
           } else {
-            valueText = rawVal;
+            val = decodedV;
           }
         }
 
-        rowValues.add(valueText.trim());
+        rowValues.add(val.trim());
         expectedColIndex++;
       }
 
@@ -540,6 +506,44 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     }
 
     return rowsOut;
+  }
+
+  List<List<String>> _extractHtmlTableRows(String htmlText) {
+    final rowsOut = <List<String>>[];
+    final trRegex = RegExp(r'<tr\b[^>]*>([\s\S]*?)</tr>', caseSensitive: false);
+    final tdRegex = RegExp(
+      r'<(?:td|th)\b[^>]*>([\s\S]*?)</(?:td|th)>',
+      caseSensitive: false,
+    );
+    final tagStrip = RegExp(r'<[^>]+>');
+
+    for (final tr in trRegex.allMatches(htmlText)) {
+      final rowBody = tr.group(1) ?? '';
+      final cells = <String>[];
+      for (final td in tdRegex.allMatches(rowBody)) {
+        final text = _decodeXmlEntities(
+          (td.group(1) ?? '').replaceAll(tagStrip, ' '),
+        ).trim();
+        cells.add(text);
+      }
+      if (cells.any((c) => c.isNotEmpty)) {
+        rowsOut.add(cells);
+      }
+    }
+    return rowsOut;
+  }
+
+  String _decodeXmlEntities(String input) {
+    return input
+        .replaceAll('&amp;', '&')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&apos;', "'")
+        .replaceAllMapped(RegExp(r'&#(\d+);'), (m) {
+      final code = int.tryParse(m.group(1) ?? '');
+      return code != null ? String.fromCharCode(code) : m.group(0)!;
+    });
   }
 
   int? _excelColumnIndexFromRef(String cellRef) {
