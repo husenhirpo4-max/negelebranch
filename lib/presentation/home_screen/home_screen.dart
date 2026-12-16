@@ -57,7 +57,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _loadDataInProgress = false;
 
   // ── Employee menu permissions (for staff users) ───────────────────────────
-  List<Map<String, dynamic>> _grantedMenuPerms = [];
+  List> _grantedMenuPerms = [];
   bool _menuPermsLoaded = false;
 
   StaffUser? get _user => SupabaseService.instance.currentUser;
@@ -388,6 +388,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           color: AppTheme.primary,
           onTap: () => context.push(AppRoutes.taskAssignmentReportScreen),
         ),
+        _MenuItem(
+          label: 'Loan Followup',
+          icon: Icons.request_quote_rounded,
+          color: AppTheme.accentDark,
+          onTap: () => context.push(AppRoutes.loanFollowupScreen),
+        ),
       ]);
     } else if (_isAreaManager) {
       items.addAll([
@@ -566,6 +572,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           color: AppTheme.primary,
           onTap: () => context.push(AppRoutes.arsiNegeleScorecard),
         ),
+        _MenuItem(
+          label: 'Loan Followup',
+          icon: Icons.request_quote_rounded,
+          color: AppTheme.accentDark,
+          onTap: () => context.push(AppRoutes.loanFollowupScreen),
+        ),
       ]);
     } else {
       // Employee / Staff
@@ -665,6 +677,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             icon: Icons.savings_outlined,
             color: AppTheme.primaryLight,
             onTap: () => context.push(AppRoutes.ekubScreen),
+          ),
+        );
+      }
+      if (_hasGrantedMenu('loan_followup') ||
+          _hasGrantedMenu('loan_follow_up')) {
+        items.add(
+          _MenuItem(
+            label: 'Loan Followup',
+            icon: Icons.request_quote_rounded,
+            color: AppTheme.accentDark,
+            onTap: () => context.push(AppRoutes.loanFollowupScreen),
           ),
         );
       }
