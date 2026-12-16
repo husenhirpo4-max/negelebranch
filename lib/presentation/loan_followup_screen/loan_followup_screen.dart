@@ -11,8 +11,6 @@ import 'package:intl/intl.dart';
 
 import '../../theme/app_theme.dart';
 
-// Optional persistence bridge: uses in-memory store if shared_preferences is not added,
-// or can be wired directly to SharedPreferences in your app state.
 class _LoanPersistenceStore {
   static String? _savedJson;
 
@@ -305,7 +303,7 @@ class LoanFollowupScreen extends StatefulWidget {
 }
 
 class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
-  static const int _maxUploadBytes = 50 * 1024 * 1024; // 50 MB
+  static const int _maxUploadBytes = 50 * 1024 * 1024;
   static const Color _awashNavy = Color(0xFF002B5C);
   static const Color _awashNavyDark = Color(0xFF001B3B);
   static const Color _awashOrange = Color(0xFFF37021);
@@ -337,11 +335,19 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     if (raw == null || raw.trim().isEmpty) return;
     try {
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
-      final listRaw = (decoded['records'] as List<dynamic>? ?? []);
-      final restored = listRaw
-          .whereType>()
-          .map(LoanFollowupRecord.fromJson)
-          .toList();
+      final listRaw = decoded['records'];
+      final restored = <LoanFollowupRecord>[];
+      if (listRaw is List) {
+        for (final item in listRaw) {
+          if (item is Map<String, dynamic>) {
+            restored.add(LoanFollowupRecord.fromJson(item));
+          } else if (item is Map) {
+            restored.add(
+              LoanFollowupRecord.fromJson(Map<String, dynamic>.from(item)),
+            );
+          }
+        }
+      }
       if (restored.isNotEmpty && mounted) {
         setState(() {
           _records
@@ -422,8 +428,8 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
 
     try {
       await WidgetsBinding.instance.endOfFrame;
-      final boundary =
-          boundaryKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+      final boundary = boundaryKey.currentContext?.findRenderObject()
+          as RenderRepaintBoundary?;
       if (boundary == null) {
         throw Exception('Unable to capture view for PNG export.');
       }
@@ -441,7 +447,6 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       final stampedName =
           '${baseFileName}_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.png';
 
-      // Copy PNG bytes to clipboard and notify user with clear feedback.
       await Clipboard.setData(ClipboardData(text: stampedName));
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -815,8 +820,6 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
 
     return rows;
   }
-
-  // ── Semantic / Synonym Column Recognition ───────────────────────────────────
 
   static const _snoSynonyms = {
     'sno', 's_no', 's no', 'sn', 'sr', 'sr_no', 'sl', 'sl_no', 'no', 'num',
@@ -1245,15 +1248,12 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         .where((r) => r.classificationStatus(now) == 'Normal')
         .length;
     final arrearsCount = _records.where((r) => r.isInArrears(now)).length;
-    final passCount = _records
-        .where((r) => r.classificationStatus(now) == 'Pass')
-        .length;
-    final smCount = _records
-        .where((r) => r.classificationStatus(now) == 'SM')
-        .length;
-    final nplCount = _records
-        .where((r) => r.classificationStatus(now) == 'NPL')
-        .length;
+    final passCount =
+        _records.where((r) => r.classificationStatus(now) == 'Pass').length;
+    final smCount =
+        _records.where((r) => r.classificationStatus(now) == 'SM').length;
+    final nplCount =
+        _records.where((r) => r.classificationStatus(now) == 'NPL').length;
 
     return Scaffold(
       backgroundColor: _awashSurface,
@@ -1303,7 +1303,10 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                           ? 'Awash_${widget.branchName.replaceAll(' ', '_')}_Dashboard'
                           : 'Awash_${widget.branchName.replaceAll(' ', '_')}_LoanFollowup_Full',
                     ),
-            icon: const Icon(Icons.photo_camera_back_rounded, color: Colors.white),
+            icon: const Icon(
+              Icons.photo_camera_back_rounded,
+              color: Colors.white,
+            ),
           ),
           TextButton.icon(
             onPressed: _isLoadingFile ? null : _handleUploadSheet,
@@ -1482,7 +1485,6 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Awash Bank Branded Banner Header
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
@@ -1556,8 +1558,6 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
               ),
             ),
             const SizedBox(height: 16),
-
-            // Financial Portfolio Cards
             Wrap(
               spacing: 10,
               runSpacing: 10,
@@ -1585,8 +1585,6 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
               ],
             ),
             const SizedBox(height: 18),
-
-            // Classification Breakdown Bars
             const Text(
               'Portfolio Quality Breakdown (Normal · Pass 1–30d · SM 31–90d · NPL >90d)',
               style: TextStyle(
@@ -1919,9 +1917,6 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     );
   }
 
-  /// Renders the complete table inside a RepaintBoundary so tapping
-  /// "Save Full Table PNG" captures all visible + off-screen rows/columns
-  /// with crisp resolution.
   Widget _buildScrollableLoanDataTable(
     List<LoanFollowupRecord> rows,
     DateTime now,
