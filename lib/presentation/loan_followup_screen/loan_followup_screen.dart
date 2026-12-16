@@ -9,8 +9,6 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
-import '../../theme/app_theme.dart';
-
 class _LoanPersistenceStore {
   static String? _savedJson;
 
@@ -19,6 +17,34 @@ class _LoanPersistenceStore {
   static Future<void> write(String? jsonString) async {
     _savedJson = jsonString;
   }
+}
+
+String? normalizeEthiopianMobile(String? raw) {
+  if (raw == null) return null;
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return null;
+
+  // Reject values with letters or obvious account/reference formatting
+  if (RegExp(r'[A-Za-z]').hasMatch(trimmed)) return null;
+
+  String digits = trimmed.replaceAll(RegExp(r'[^0-9]'), '');
+  if (digits.isEmpty) return null;
+
+  // Strip international prefix 00251 or 251 if followed by 9-digit Ethiopian mobile (7x or 9x)
+  if (digits.startsWith('00251') && digits.length == 14) {
+    digits = digits.substring(5);
+  } else if (digits.startsWith('251') && digits.length == 12) {
+    digits = digits.substring(3);
+  } else if (digits.startsWith('0') && digits.length == 10) {
+    digits = digits.substring(1);
+  }
+
+  // Must be exactly 9 digits starting with 9 (Ethio telecom) or 7 (Safaricom Ethiopia)
+  if (digits.length == 9 && (digits.startsWith('9') || digits.startsWith('7'))) {
+    return '+251$digits';
+  }
+
+  return null;
 }
 
 enum RepaymentFrequency {
@@ -145,6 +171,8 @@ class LoanFollowupRecord {
       (e) => e.name == modeName,
       orElse: () => RepaymentFrequency.monthly,
     );
+    final rawPhone = (map['phoneNumber'] ?? '').toString();
+    final formattedPhone = normalizeEthiopianMobile(rawPhone) ?? '';
     return LoanFollowupRecord(
       serialNo: (map['serialNo'] as num?)?.toInt() ?? 1,
       borrowerName: (map['borrowerName'] ?? '').toString(),
@@ -154,7 +182,7 @@ class LoanFollowupRecord {
       tenureYears: (map['tenureYears'] as num?)?.toInt() ?? 1,
       repaymentMode: mode,
       repaymentAmount: (map['repaymentAmount'] as num?)?.toDouble() ?? 0.0,
-      phoneNumber: (map['phoneNumber'] ?? '').toString(),
+      phoneNumber: formattedPhone,
       paidTermsCount: (map['paidTermsCount'] as num?)?.toInt() ?? 0,
       forceUnpaidActiveTerm: map['forceUnpaidActiveTerm'] == true,
     );
@@ -417,6 +445,24 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       }
       return true;
     }).toList();
+  }
+
+  Future<void> _initiateCall(LoanFollowupRecord rec) async {
+    final phone = normalizeEthiopianMobile(rec.phoneNumber);
+    if (phone == null) return;
+
+    await Clipboard.setData(ClipboardData(text: phone));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: _awashNavy,
+        behavior: SnackBarBehavior.floating,
+        content: Text(
+          'Calling $phone (${rec.borrowerName}) · Number copied to dialer',
+          style: const TextStyle(color: Colors.white),
+        ),
+      ),
+    );
   }
 
   Future<void> _captureWidgetAsPng(
@@ -874,13 +920,20 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
 
   static const _phoneSynonyms = {
     'phone', 'phone_number', 'phone number', 'mobile', 'mobile_number',
-    'mobile number', 'tel', 'telephone', 'contact', 'contact_number',
-    'contact number', 'cell', 'cell_phone', 'whatsapp',
+    'mobile number', 'contact', 'contact_number', 'contact number',
+    'tel', 'telephone', 'cell', 'cell_phone', 'whatsapp',
   };
 
   int _conceptMatchScore(String headerCell, Set<String> synonyms) {
     final norm = _normalizeWords(headerCell);
     if (norm.isEmpty) return 0;
+
+    // Prevent account number headers from ever matching phone/contact
+    if (identical(synonyms, _phoneSynonyms) &&
+        (norm.contains('account') || norm.contains('acct') || norm.contains('loan'))) {
+      return 0;
+    }
+
     if (synonyms.contains(norm)) return 100;
 
     final compactNorm = norm.replaceAll(' ', '');
@@ -941,6 +994,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       Set<String> synonyms, {
       int? fallbackIdx,
       bool Function(String val)? contentHint,
+      int minHeaderScore = 20,
     }) {
       int bestCol = -1;
       int bestScore = 0;
@@ -969,7 +1023,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         }
       }
 
-      if (bestCol >= 0 && bestScore >= 20) {
+      if (bestCol >= 0 && bestScore >= minHeaderScore) {
         usedCols.add(bestCol);
         return bestCol;
       }
@@ -1019,9 +1073,11 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       _repaymentAmountSynonyms,
       contentHint: (v) => _parseNumber(v) > 0,
     );
+
+    // Only pick phone/contact column when header explicitly indicates contact/phone
     final phoneCol = pickColumn(
       _phoneSynonyms,
-      contentHint: (v) => _looksLikePhone(v),
+      minHeaderScore: 75,
     );
 
     return _HeaderMapping(
@@ -1035,11 +1091,6 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       repAmtCol: repAmtCol,
       phoneCol: phoneCol,
     );
-  }
-
-  bool _looksLikePhone(String raw) {
-    final digits = raw.replaceAll(RegExp(r'[^0-9]'), '');
-    return digits.length >= 9 && digits.length <= 15;
   }
 
   bool _isSummaryOrTotalRow(List<String> row) {
@@ -1089,7 +1140,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       tenureCol = 3;
       modeCol = 4;
       repAmtCol = 5;
-      phoneCol = 6;
+      phoneCol = -1;
     }
 
     final today = DateTime.now();
@@ -1111,7 +1162,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           }
           if (_parseFlexibleDate(t) != null) continue;
           if (RepaymentFrequency.tryParse(t) != null) continue;
-          if (_looksLikePhone(t)) continue;
+          if (normalizeEthiopianMobile(t) != null) continue;
           if (RegExp(r'[A-Za-z]').hasMatch(t)) {
             borrower = t;
             break;
@@ -1131,15 +1182,10 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       final mode = RepaymentFrequency.parse(getCell(modeCol));
       final repaymentAmount = _parseNumber(getCell(repAmtCol));
 
-      String phone = getCell(phoneCol).trim();
-      if (phone.isEmpty) {
-        for (final cell in row) {
-          if (_looksLikePhone(cell.trim())) {
-            phone = cell.trim();
-            break;
-          }
-        }
-      }
+      // Only populate phone when a phone/contact column exists and contains a valid Ethiopian mobile
+      final phone = phoneCol >= 0
+          ? (normalizeEthiopianMobile(getCell(phoneCol)) ?? '')
+          : '';
 
       list.add(
         LoanFollowupRecord(
@@ -1994,6 +2040,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                       final pa = rec.paTicked(now);
                       final np = rec.npTicked(now);
                       final daysAfter = rec.daysAfterDueDate(now);
+                      final formattedPhone = normalizeEthiopianMobile(rec.phoneNumber);
 
                       return DataRow(
                         cells: [
@@ -2074,44 +2121,37 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                             ),
                           ),
                           DataCell(
-                            rec.phoneNumber.isEmpty
+                            formattedPhone == null
                                 ? const Text(
                                     '—',
                                     style: TextStyle(color: Colors.grey),
                                   )
                                 : InkWell(
-                                    onTap: () async {
-                                      await Clipboard.setData(
-                                        ClipboardData(text: rec.phoneNumber),
-                                      );
-                                      if (!mounted) return;
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                            'Copied ${rec.phoneNumber} (${rec.borrowerName})',
+                                    onTap: () => _initiateCall(rec),
+                                    borderRadius: BorderRadius.circular(6),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 4,
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(
+                                            Icons.call_rounded,
+                                            size: 15,
+                                            color: Colors.green,
                                           ),
-                                          behavior: SnackBarBehavior.floating,
-                                        ),
-                                      );
-                                    },
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(
-                                          Icons.phone_rounded,
-                                          size: 14,
-                                          color: _awashNavy,
-                                        ),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          rec.phoneNumber,
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w700,
-                                            color: _awashNavy,
+                                          const SizedBox(width: 5),
+                                          Text(
+                                            formattedPhone,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              color: _awashNavy,
+                                            ),
                                           ),
-                                        ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
                                   ),
                           ),
