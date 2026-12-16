@@ -9,62 +9,56 @@ import 'package:intl/intl.dart';
 import '../../theme/app_theme.dart';
 
 enum RepaymentFrequency {
-  daily,
-  weekly,
-  biweekly,
   monthly,
   quarterly,
-  semiAnnual,
-  annual;
+  semiannually,
+  annually;
 
   String get label {
     switch (this) {
-      case RepaymentFrequency.daily:
-        return 'Daily';
-      case RepaymentFrequency.weekly:
-        return 'Weekly';
-      case RepaymentFrequency.biweekly:
-        return 'Biweekly';
       case RepaymentFrequency.monthly:
         return 'Monthly';
       case RepaymentFrequency.quarterly:
         return 'Quarterly';
-      case RepaymentFrequency.semiAnnual:
-        return 'Semi-Annual';
-      case RepaymentFrequency.annual:
-        return 'Annual';
+      case RepaymentFrequency.semiannually:
+        return 'Semiannually';
+      case RepaymentFrequency.annually:
+        return 'Annually';
+    }
+  }
+
+  int get monthsPerPeriod {
+    switch (this) {
+      case RepaymentFrequency.monthly:
+        return 1;
+      case RepaymentFrequency.quarterly:
+        return 3;
+      case RepaymentFrequency.semiannually:
+        return 6;
+      case RepaymentFrequency.annually:
+        return 12;
     }
   }
 
   static RepaymentFrequency parse(String? raw) {
-    final v = (raw ?? '').trim().toLowerCase();
-    if (v.contains('daily') || v == 'd' || v == '1d') {
-      return RepaymentFrequency.daily;
-    }
-    if (v.contains('biweek') ||
-        v.contains('fortnight') ||
-        v == '2w' ||
-        v == '14d') {
-      return RepaymentFrequency.biweekly;
-    }
-    if (v.contains('week') || v == 'w' || v == '7d') {
-      return RepaymentFrequency.weekly;
-    }
-    if (v.contains('quarter') || v == 'q' || v == '3m' || v == '90d') {
+    final v = (raw ?? '').trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    if (v.contains('quarter') || v == 'q' || v == '3m' || v == 'quarterly') {
       return RepaymentFrequency.quarterly;
     }
     if (v.contains('semi') ||
         v.contains('half') ||
         v == '6m' ||
-        v == '180d') {
-      return RepaymentFrequency.semiAnnual;
+        v == 'semiannually' ||
+        v == 'semiannual') {
+      return RepaymentFrequency.semiannually;
     }
-    if (v.contains('year') ||
-        v.contains('annual') ||
+    if (v.contains('annual') ||
+        v.contains('year') ||
         v == 'y' ||
         v == 'a' ||
-        v == '12m') {
-      return RepaymentFrequency.annual;
+        v == '12m' ||
+        v == 'annually') {
+      return RepaymentFrequency.annually;
     }
     return RepaymentFrequency.monthly;
   }
@@ -75,26 +69,30 @@ class LoanFollowupRecord {
   final String borrowerName;
   final double loanAmount;
   final DateTime startingDate;
-  final int tenureValue;
-  final String tenureUnitLabel;
+
+  /// Tenure in years (as specified by borrower loan term).
+  final int tenureYears;
   final RepaymentFrequency repaymentMode;
   final double repaymentAmount;
 
-  int settledInstallments;
-  bool isPaidActivePeriod;
+  /// Number of scheduled repayment periods settled/paid.
+  int settledPeriods;
+
+  /// Explicit override when user toggles between Pa (Paid) and Np (Not Paid).
+  /// Null means automatic schedule evaluation for the active period.
+  bool? manualPaidOverride;
 
   LoanFollowupRecord({
     required this.serialNo,
     required this.borrowerName,
     required this.loanAmount,
     required this.startingDate,
-    required this.tenureValue,
-    required this.tenureUnitLabel,
+    required this.tenureYears,
     required this.repaymentMode,
     required this.repaymentAmount,
-    this.settledInstallments = 0,
-    bool? isPaidActivePeriod,
-  }) : isPaidActivePeriod = isPaidActivePeriod ?? false;
+    this.settledPeriods = 0,
+    this.manualPaidOverride,
+  });
 
   static DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
 
@@ -107,71 +105,57 @@ class LoanFollowupRecord {
     return DateTime(year, month, day);
   }
 
-  DateTime dueDateForInstallment(int installmentNumber) {
-    final n = installmentNumber < 1 ? 1 : installmentNumber;
-    final start = _dateOnly(startingDate);
-    switch (repaymentMode) {
-      case RepaymentFrequency.daily:
-        return start.add(Duration(days: n));
-      case RepaymentFrequency.weekly:
-        return start.add(Duration(days: n * 7));
-      case RepaymentFrequency.biweekly:
-        return start.add(Duration(days: n * 14));
-      case RepaymentFrequency.monthly:
-        return _addMonths(start, n);
-      case RepaymentFrequency.quarterly:
-        return _addMonths(start, n * 3);
-      case RepaymentFrequency.semiAnnual:
-        return _addMonths(start, n * 6);
-      case RepaymentFrequency.annual:
-        return _addMonths(start, n * 12);
-    }
+  int get totalPeriodsInTenure {
+    final years = tenureYears <= 0 ? 1 : tenureYears;
+    final totalMonths = years * 12;
+    final count = totalMonths ~/ repaymentMode.monthsPerPeriod;
+    return count < 1 ? 1 : count;
   }
 
-  int get maxInstallments {
-    final safeTenure = tenureValue <= 0 ? 12 : tenureValue;
-    final unitLower = tenureUnitLabel.toLowerCase();
-    final totalMonths = unitLower.startsWith('y') ? safeTenure * 12 : safeTenure;
-
-    switch (repaymentMode) {
-      case RepaymentFrequency.daily:
-        return (totalMonths * 30).clamp(1, 36500);
-      case RepaymentFrequency.weekly:
-        return ((totalMonths * 30) / 7).ceil().clamp(1, 5200);
-      case RepaymentFrequency.biweekly:
-        return ((totalMonths * 30) / 14).ceil().clamp(1, 2600);
-      case RepaymentFrequency.monthly:
-        return totalMonths.clamp(1, 1200);
-      case RepaymentFrequency.quarterly:
-        return (totalMonths / 3).ceil().clamp(1, 400);
-      case RepaymentFrequency.semiAnnual:
-        return (totalMonths / 6).ceil().clamp(1, 200);
-      case RepaymentFrequency.annual:
-        return (totalMonths / 12).ceil().clamp(1, 100);
-    }
+  /// Scheduled due date for [periodNumber] (1-based) calculated cleanly
+  /// from [startingDate] according to [repaymentMode].
+  DateTime dueDateForPeriod(int periodNumber) {
+    final p = periodNumber.clamp(1, totalPeriodsInTenure);
+    final monthsToAdd = p * repaymentMode.monthsPerPeriod;
+    return _addMonths(_dateOnly(startingDate), monthsToAdd);
   }
 
-  int activeInstallmentNumber(DateTime referenceDate) {
-    final maxInst = maxInstallments;
-    return (settledInstallments + 1).clamp(1, maxInst);
+  /// Active period (1-based) being tracked/followed up.
+  int activePeriodNumber() {
+    return (settledPeriods + 1).clamp(1, totalPeriodsInTenure);
   }
 
-  DateTime activeRepaymentDueDate(DateTime referenceDate) {
-    return dueDateForInstallment(activeInstallmentNumber(referenceDate));
+  DateTime activeDueDate() {
+    return dueDateForPeriod(activePeriodNumber());
   }
 
+  /// Negative = days remaining until due date (countdown).
+  /// Zero or Positive = days on/after due date (count up).
   int daysAfterDueDate(DateTime referenceDate) {
     final today = _dateOnly(referenceDate);
-    final due = _dateOnly(activeRepaymentDueDate(today));
+    final due = _dateOnly(activeDueDate());
     return today.difference(due).inDays;
   }
 
+  bool _isPeriodPaid(DateTime referenceDate) {
+    if (manualPaidOverride != null) {
+      return manualPaidOverride!;
+    }
+    // If before due date, active period is not yet due (Normal / Pa).
+    if (daysAfterDueDate(referenceDate) < 0) {
+      return true;
+    }
+    return false;
+  }
+
+  /// Returns:
+  /// - 'Normal' when repayment due date has not arrived yet or active period is paid
+  /// - 'Pass' when due/passed 0 to 30 days and unpaid
+  /// - 'SM' (Special Mention) when passed 31 to 90 days and unpaid
+  /// - 'NPL' (Non-Performing Loan) when passed > 90 days and unpaid
   String classificationStatus(DateTime referenceDate) {
     final days = daysAfterDueDate(referenceDate);
-    if (days < 0) {
-      return 'Normal';
-    }
-    if (isPaidActivePeriod) {
+    if (days < 0 || _isPeriodPaid(referenceDate)) {
       return 'Normal';
     }
     if (days <= 30) {
@@ -183,48 +167,52 @@ class LoanFollowupRecord {
     return 'NPL';
   }
 
+  /// Any loan whose repayment date is due/passed and not paid (Np) is in Arrears.
   bool isInArrears(DateTime referenceDate) {
     final days = daysAfterDueDate(referenceDate);
-    return days >= 0 && !isPaidActivePeriod;
+    return days >= 0 && !_isPeriodPaid(referenceDate);
   }
 
-  bool paTicked(DateTime referenceDate) {
-    if (daysAfterDueDate(referenceDate) < 0) {
-      return true;
-    }
-    return isPaidActivePeriod;
-  }
+  bool paTicked(DateTime referenceDate) => _isPeriodPaid(referenceDate);
 
   bool npTicked(DateTime referenceDate) => !paTicked(referenceDate);
 
-  void onTickPa() {
-    final maxInst = maxInstallments;
-    if (settledInstallments < maxInst) {
-      settledInstallments++;
+  /// User changes Np -> Pa:
+  /// Clears Np, marks current period paid, advances to next scheduled period
+  /// from starting date (within tenure), and recalculates due date & status.
+  void onTickPa(DateTime referenceDate) {
+    if (settledPeriods < totalPeriodsInTenure) {
+      settledPeriods++;
     }
-    isPaidActivePeriod = true;
+    // After advancing to the next period, evaluate automatically against today:
+    // if next due date is in the future, it counts down as Normal (Pa);
+    // if next due date is already passed and unpaid, it reflects that period's status.
+    manualPaidOverride = null;
   }
 
+  /// User changes Pa -> Np:
+  /// Clears Pa, steps back one settled period if needed so the active period
+  /// is unpaid, and continues counting days from its scheduled due date.
   void onTickNp() {
-    isPaidActivePeriod = false;
-    if (settledInstallments > 0) {
-      settledInstallments--;
+    if (settledPeriods > 0) {
+      settledPeriods--;
     }
+    manualPaidOverride = false;
   }
 
   String duesDateColumnText(DateTime referenceDate) {
-    final dueDate = activeRepaymentDueDate(referenceDate);
-    final formattedDate = DateFormat('yyyy-MM-dd').format(dueDate);
+    final due = activeDueDate();
+    final formattedDue = DateFormat('dd/MM/yyyy').format(due);
     final days = daysAfterDueDate(referenceDate);
 
     if (days < 0) {
-      final remaining = days.abs();
-      return '$formattedDate ($remaining ${remaining == 1 ? 'day' : 'days'} left)';
+      final left = days.abs();
+      return '$formattedDue ($left ${left == 1 ? 'day' : 'days'} left)';
     }
     if (days == 0) {
-      return '$formattedDate (Due today / 0 days)';
+      return '$formattedDue (Due today / 0 days)';
     }
-    return '$formattedDate (+$days ${days == 1 ? 'day' : 'days'} after due)';
+    return '$formattedDue ($days ${days == 1 ? 'day' : 'days'} after due)';
   }
 }
 
@@ -246,7 +234,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   String? _uploadError;
 
   final NumberFormat _moneyFormat = NumberFormat('#,##0.##');
-  final DateFormat _dateFormat = DateFormat('yyyy-MM-dd');
+  final DateFormat _dateFormat = DateFormat('dd/MM/yyyy');
 
   List<LoanFollowupRecord> get _visibleRecords {
     final now = DateTime.now();
@@ -347,10 +335,6 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     }
   }
 
-  /// Pure-Dart cross-platform parser (Web + Mobile) supporting:
-  /// - `.xlsx` ZIP archives with any worksheet XML path and `sharedStrings`
-  /// - HTML/XML table exports saved with `.xls` or `.xlsx` extension
-  /// - CSV/TSV/text fallback
   List<List<String>> _parseSpreadsheetBytes(Uint8List bytes, String ext) {
     try {
       final archive = ZipDecoder().decodeBytes(bytes, verify: false);
@@ -392,9 +376,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           if (parsed.isNotEmpty) return parsed;
         }
       }
-    } catch (_) {
-      // Fall through to XML/HTML/CSV fallback
-    }
+    } catch (_) {}
 
     final decoded = utf8.decode(bytes, allowMalformed: true);
     final xmlRows = _extractWorksheetRows(decoded, const []);
@@ -597,7 +579,6 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           currentRow.add(buf.toString().trim());
           buf.clear();
         } else if (ch == '\r') {
-          // skip
         } else if (ch == '\n') {
           currentRow.add(buf.toString().trim());
           buf.clear();
@@ -656,10 +637,10 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     ], 3);
     final tenureCol = colIndex([
       'tenure',
-      'tenure_months',
+      'tenure_years',
+      'years',
       'term',
       'loan_term',
-      'period',
     ], 4);
     final modeCol = colIndex([
       'repayment_mode',
@@ -675,13 +656,6 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       'emi',
       'due_amount',
     ], 6);
-    final paidCol = colIndex([
-      'pa_np',
-      'paid_status',
-      'payment_status',
-      'paid',
-      'status',
-    ], -1);
 
     final today = DateTime.now();
     final list = <LoanFollowupRecord>[];
@@ -700,25 +674,12 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
 
       final loanAmount = _parseNumber(getCell(loanAmtCol));
       final startDate = _parseFlexibleDate(getCell(startDateCol)) ?? today;
-
-      final rawTenure = getCell(tenureCol).trim();
-      final isYears = rawTenure.toLowerCase().contains('year') ||
-          rawTenure.toLowerCase().contains('yr') ||
-          rawTenure.toLowerCase().endsWith('y');
-      final tenureNum = int.tryParse(
-            rawTenure.replaceAll(RegExp(r'[^0-9]'), ''),
+      final tenureYears = int.tryParse(
+            getCell(tenureCol).replaceAll(RegExp(r'[^0-9]'), ''),
           ) ??
-          12;
-
+          1;
       final mode = RepaymentFrequency.parse(getCell(modeCol));
       final repaymentAmount = _parseNumber(getCell(repAmtCol));
-
-      final paidRaw = getCell(paidCol).trim().toLowerCase();
-      final isPaidFromSheet = paidRaw == 'pa' ||
-          paidRaw == 'paid' ||
-          paidRaw == 'yes' ||
-          paidRaw == 'true' ||
-          paidRaw == '1';
 
       list.add(
         LoanFollowupRecord(
@@ -726,12 +687,10 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           borrowerName: borrower,
           loanAmount: loanAmount,
           startingDate: startDate,
-          tenureValue: tenureNum,
-          tenureUnitLabel: isYears ? 'Y' : 'M',
+          tenureYears: tenureYears <= 0 ? 1 : tenureYears,
           repaymentMode: mode,
           repaymentAmount: repaymentAmount,
-          settledInstallments: isPaidFromSheet ? 1 : 0,
-          isPaidActivePeriod: isPaidFromSheet,
+          settledPeriods: 0,
         ),
       );
     }
@@ -766,9 +725,9 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     if (iso != null) return DateTime(iso.year, iso.month, iso.day);
 
     final patterns = [
-      'yyyy-MM-dd',
-      'MM/dd/yyyy',
       'dd/MM/yyyy',
+      'MM/dd/yyyy',
+      'yyyy-MM-dd',
       'yyyy/MM/dd',
       'dd-MM-yyyy',
       'MM-dd-yyyy',
@@ -906,7 +865,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         buildChip('All', total, AppTheme.primary),
         buildChip('Normal', normal, Colors.green.shade700),
         buildChip('Arrears', arrears, Colors.red.shade700),
-        buildChip('Pass 0-30d', pass, Colors.amber.shade900),
+        buildChip('Pass 1-30d', pass, Colors.amber.shade900),
         buildChip('SM 31-90d', sm, Colors.deepOrange.shade700),
         buildChip('NPL >90d', npl, Colors.red.shade800),
       ],
@@ -1083,7 +1042,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
               DataColumn(label: Text('Repayment Mode')),
               DataColumn(label: Text('Repayment Amount')),
               DataColumn(label: Text('Status')),
-              DataColumn(label: Text('Dues Date (Days after repayment date)')),
+              DataColumn(label: Text('Due Dates')),
             ],
             rows: rows.map((rec) {
               final status = rec.classificationStatus(now);
@@ -1104,7 +1063,11 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                   ),
                   DataCell(Text(_moneyFormat.format(rec.loanAmount))),
                   DataCell(Text(_dateFormat.format(rec.startingDate))),
-                  DataCell(Text('${rec.tenureValue}${rec.tenureUnitLabel}')),
+                  DataCell(
+                    Text(
+                      '${rec.tenureYears} ${rec.tenureYears == 1 ? 'Year' : 'Years'}',
+                    ),
+                  ),
                   DataCell(Text(rec.repaymentMode.label)),
                   DataCell(Text(_moneyFormat.format(rec.repaymentAmount))),
                   DataCell(
@@ -1137,7 +1100,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                           color: Colors.green.shade700,
                           onTap: () {
                             setState(() {
-                              rec.onTickPa();
+                              rec.onTickPa(now);
                             });
                           },
                         ),
