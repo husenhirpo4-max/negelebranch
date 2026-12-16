@@ -40,30 +40,50 @@ enum RepaymentFrequency {
     }
   }
 
-  static RepaymentFrequency parse(String? raw) {
-    final v = (raw ?? '')
-        .trim()
-        .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z0-9]'), '');
-    if (v.contains('quarter') || v == 'q' || v == '3m' || v == 'quarterly') {
+  static RepaymentFrequency? tryParse(String? raw) {
+    final cleaned = (raw ?? '').trim().toLowerCase();
+    if (cleaned.isEmpty) return null;
+
+    final compact = cleaned.replaceAll(RegExp(r'[^a-z0-9]'), '');
+    if (compact.contains('quarter') ||
+        compact == 'q' ||
+        compact == '3m' ||
+        compact == '90d' ||
+        compact == 'quarterly') {
       return RepaymentFrequency.quarterly;
     }
-    if (v.contains('semi') ||
-        v.contains('half') ||
-        v == '6m' ||
-        v == 'semiannually' ||
-        v == 'semiannual') {
+    if (compact.contains('semi') ||
+        compact.contains('half') ||
+        compact == '6m' ||
+        compact == '180d' ||
+        compact == 'semiannually' ||
+        compact == 'semiannual' ||
+        compact == 'biannual' ||
+        compact == 'biannually') {
       return RepaymentFrequency.semiannually;
     }
-    if (v.contains('annual') ||
-        v.contains('year') ||
-        v == 'y' ||
-        v == 'a' ||
-        v == '12m' ||
-        v == 'annually') {
+    if (compact.contains('annual') ||
+        compact.contains('year') ||
+        compact == 'y' ||
+        compact == 'a' ||
+        compact == '12m' ||
+        compact == '365d' ||
+        compact == 'annually' ||
+        compact == 'yearly') {
       return RepaymentFrequency.annually;
     }
-    return RepaymentFrequency.monthly;
+    if (compact.contains('month') ||
+        compact == 'm' ||
+        compact == '1m' ||
+        compact == '30d' ||
+        compact == 'monthly') {
+      return RepaymentFrequency.monthly;
+    }
+    return null;
+  }
+
+  static RepaymentFrequency parse(String? raw) {
+    return tryParse(raw) ?? RepaymentFrequency.monthly;
   }
 }
 
@@ -114,14 +134,11 @@ class LoanFollowupRecord {
     return count < 1 ? 1 : count;
   }
 
-  /// Scheduled due date for [termNumber] (1-based) from [startingDate].
   DateTime dueDateForTerm(int termNumber) {
     final t = termNumber.clamp(1, totalPeriodsInTenure);
     return _addMonths(_dateOnly(startingDate), t * repaymentMode.monthsPerPeriod);
   }
 
-  /// All scheduled due dates that have already fallen due on or before
-  /// [referenceDate] (up to [totalPeriodsInTenure]).
   List<DateTime> _allDueDatesUpTo(DateTime referenceDate) {
     final today = _dateOnly(referenceDate);
     final dueDates = <DateTime>[];
@@ -149,11 +166,6 @@ class LoanFollowupRecord {
     return remaining;
   }
 
-  /// Active due date shown in the `Due Dates` column:
-  /// - If there are unpaid due terms in FIFO order, returns the oldest unpaid
-  ///   due term so its days past due count up accurately.
-  /// - Otherwise, returns the next upcoming scheduled term so countdown days
-  ///   are shown.
   DateTime activeDueDate(DateTime referenceDate) {
     final unpaid = unpaidDueDates(referenceDate);
     if (unpaid.isNotEmpty) {
@@ -163,19 +175,12 @@ class LoanFollowupRecord {
     return dueDateForTerm(nextTerm);
   }
 
-  /// Negative = days left until due date (countdown).
-  /// Zero or Positive = days after due date (count up).
   int daysAfterDueDate(DateTime referenceDate) {
     final today = _dateOnly(referenceDate);
     final due = _dateOnly(activeDueDate(today));
     return today.difference(due).inDays;
   }
 
-  /// Status classification:
-  /// - 'Normal' when no unpaid due terms exist (counting down to next due date)
-  /// - 'Pass' when overdue 0 to 30 days
-  /// - 'SM' (Special Mention) when overdue 31 to 90 days
-  /// - 'NPL' (Non-Performing Loan) when overdue > 90 days
   String classificationStatus(DateTime referenceDate) {
     final unpaid = unpaidDueDates(referenceDate);
     if (unpaid.isEmpty) {
@@ -194,7 +199,6 @@ class LoanFollowupRecord {
     return 'NPL';
   }
 
-  /// Any loan with one or more unpaid due terms on/before today is in Arrears.
   bool isInArrears(DateTime referenceDate) {
     final unpaid = unpaidDueDates(referenceDate);
     if (unpaid.isEmpty) return false;
@@ -205,10 +209,6 @@ class LoanFollowupRecord {
 
   bool npTicked(DateTime referenceDate) => isInArrears(referenceDate);
 
-  /// User ticks `Pa`:
-  /// Settles ONE term using FIFO (the oldest unpaid due term) and clears `Np`.
-  /// If another unpaid due term remains (e.g., 2nd monthly term 1 day due),
-  /// that next term automatically continues counting its days in arrears.
   void onTickPa(DateTime referenceDate) {
     forceUnpaidActiveTerm = false;
     final dueUpToToday = _allDueDatesUpTo(referenceDate).length;
@@ -220,9 +220,6 @@ class LoanFollowupRecord {
     }
   }
 
-  /// User ticks `Np`:
-  /// Clears `Pa` and rolls back one settled term if available so the term
-  /// remains unpaid and continues counting days past due.
   void onTickNp() {
     if (paidTermsCount > 0) {
       paidTermsCount--;
@@ -350,7 +347,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       final mappedLoans = _buildRecordsFromRows(tableRows);
       if (mappedLoans.isEmpty) {
         throw Exception(
-          'No borrower loan rows could be parsed. Ensure your sheet includes Borrower Name, Loan Amount, Starting Date, Tenure, Repayment Mode, and Repayment Amount.',
+          'No borrower loan rows could be extracted from "${file.name}". Please ensure your sheet has borrower rows with name, loan/principal amount, start/disbursement date, tenure, repayment mode/frequency, and repayment/installment amount.',
         );
       }
 
@@ -401,26 +398,26 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           sharedStrings.addAll(_extractSharedStrings(ssText));
         }
 
-        if (worksheetFiles.isNotEmpty) {
+        for (final ws in worksheetFiles) {
           final sheetXmlText = utf8.decode(
-            worksheetFiles.first.content as List<int>,
+            ws.content as List<int>,
             allowMalformed: true,
           );
           final parsed = _extractWorksheetRows(sheetXmlText, sharedStrings);
-          if (parsed.isNotEmpty) return parsed;
+          if (parsed.length >= 2) return parsed;
         }
       }
     } catch (_) {}
 
     final decoded = utf8.decode(bytes, allowMalformed: true);
     final xmlRows = _extractWorksheetRows(decoded, const []);
-    if (xmlRows.isNotEmpty) return xmlRows;
+    if (xmlRows.length >= 2) return xmlRows;
 
     final htmlRows = _extractHtmlTableRows(decoded);
-    if (htmlRows.isNotEmpty) return htmlRows;
+    if (htmlRows.length >= 2) return htmlRows;
 
     final delimited = _parseDelimitedText(decoded);
-    if (delimited.isNotEmpty) return delimited;
+    if (delimited.length >= 2) return delimited;
 
     throw Exception(
       'Could not read .$ext file. Please export or save your sheet as .xlsx or .csv and try again.',
@@ -636,80 +633,298 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     return rows;
   }
 
+  // ── Semantic / Synonym Column Recognition ───────────────────────────────────
+
+  static const _snoSynonyms = {
+    'sno', 's_no', 's no', 'sn', 'sr', 'sr_no', 'sl', 'sl_no', 'no', 'num',
+    'number', 'seq', 'sequence', 'item', 'id',
+  };
+
+  static const _borrowerSynonyms = {
+    'borrower', 'borrower_name', 'borrower name', 'client', 'client_name',
+    'client name', 'customer', 'customer_name', 'customer name', 'member',
+    'member_name', 'account_holder', 'account holder', 'holder', 'holder_name',
+    'applicant', 'applicant_name', 'debtor', 'full_name', 'full name', 'name',
+  };
+
+  static const _loanAmountSynonyms = {
+    'loan_amount', 'loan amount', 'loan', 'principal', 'principal_amount',
+    'principal amount', 'disbursed_amount', 'disbursed amount',
+    'disbursement_amount', 'facility_amount', 'facility amount',
+    'sanctioned_amount', 'sanctioned amount', 'advance', 'advance_amount',
+    'loan_size', 'amount', 'balance', 'outstanding',
+  };
+
+  static const _startDateSynonyms = {
+    'starting_date', 'starting date', 'start_date', 'start date',
+    'disbursement_date', 'disbursement date', 'disbursed_date',
+    'disbursed date', 'value_date', 'value date', 'effective_date',
+    'effective date', 'commencement_date', 'commencement date', 'loan_date',
+    'loan date', 'grant_date', 'grant date', 'opening_date', 'opening date',
+    'date',
+  };
+
+  static const _tenureSynonyms = {
+    'tenure', 'tenure_years', 'tenure years', 'term', 'loan_term',
+    'loan term', 'duration', 'loan_duration', 'period', 'loan_period',
+    'years', 'year', 'tenor',
+  };
+
+  static const _repaymentModeSynonyms = {
+    'repayment_mode', 'repayment mode', 'payment_mode', 'payment mode',
+    'repayment_frequency', 'repayment frequency', 'payment_frequency',
+    'payment frequency', 'frequency', 'installment_mode', 'installment mode',
+    'installment_frequency', 'installment frequency', 'schedule',
+    'repayment_schedule', 'cycle', 'billing_cycle', 'mode',
+  };
+
+  static const _repaymentAmountSynonyms = {
+    'repayment_amount', 'repayment amount', 'installment_amount',
+    'installment amount', 'installment', 'instalment', 'instalment_amount',
+    'emi', 'periodic_payment', 'periodic payment', 'payment_amount',
+    'payment amount', 'due_amount', 'due amount', 'monthly_payment',
+    'monthly payment', 'repayment',
+  };
+
+  int _conceptMatchScore(String headerCell, Set<String> synonyms) {
+    final norm = _normalizeWords(headerCell);
+    if (norm.isEmpty) return 0;
+    if (synonyms.contains(norm)) return 100;
+
+    final compactNorm = norm.replaceAll(' ', '');
+    for (final syn in synonyms) {
+      final compactSyn = syn.replaceAll(' ', '');
+      if (compactNorm == compactSyn) return 95;
+      if (syn.length >= 4 && norm.contains(syn)) return 75;
+    }
+
+    final words = norm.split(' ').toSet();
+    int overlap = 0;
+    for (final syn in synonyms) {
+      for (final sw in syn.split(' ')) {
+        if (sw.length >= 3 && words.contains(sw)) overlap++;
+      }
+    }
+    return overlap * 20;
+  }
+
+  /// Finds the row most likely to be the table header (even if there are
+  /// banner/title rows above it) and maps each concept to its column index.
+  _HeaderMapping? _detectHeaderAndMapping(List<List<String>> rows) {
+    final scanLimit = rows.length < 15 ? rows.length : 15;
+    int bestRowIdx = 0;
+    int bestTotalScore = -1;
+
+    for (int r = 0; r < scanLimit; r++) {
+      final row = rows[r];
+      int rowScore = 0;
+      for (final cell in row) {
+        final scores = [
+          _conceptMatchScore(cell, _borrowerSynonyms),
+          _conceptMatchScore(cell, _loanAmountSynonyms),
+          _conceptMatchScore(cell, _startDateSynonyms),
+          _conceptMatchScore(cell, _tenureSynonyms),
+          _conceptMatchScore(cell, _repaymentModeSynonyms),
+          _conceptMatchScore(cell, _repaymentAmountSynonyms),
+          _conceptMatchScore(cell, _snoSynonyms),
+        ]..sort();
+        if (scores.last >= 75) {
+          rowScore += scores.last;
+        }
+      }
+      if (rowScore > bestTotalScore) {
+        bestTotalScore = rowScore;
+        bestRowIdx = r;
+      }
+    }
+
+    if (bestTotalScore < 75) {
+      return null;
+    }
+
+    final headerRow = rows[bestRowIdx];
+    final dataRows = rows.sublist(bestRowIdx + 1);
+    final usedCols = <int>{};
+
+    int pickColumn(
+      Set<String> synonyms, {
+      int? fallbackIdx,
+      bool Function(String val)? contentHint,
+    }) {
+      int bestCol = -1;
+      int bestScore = 0;
+
+      for (int c = 0; c < headerRow.length; c++) {
+        if (usedCols.contains(c)) continue;
+        int score = _conceptMatchScore(headerRow[c], synonyms);
+
+        if (score == 0 && contentHint != null && dataRows.isNotEmpty) {
+          int matches = 0;
+          int nonEmpty = 0;
+          for (final dr in dataRows.take(10)) {
+            if (c < dr.length && dr[c].trim().isNotEmpty) {
+              nonEmpty++;
+              if (contentHint(dr[c].trim())) matches++;
+            }
+          }
+          if (nonEmpty > 0 && matches / nonEmpty >= 0.6) {
+            score = 35;
+          }
+        }
+
+        if (score > bestScore) {
+          bestScore = score;
+          bestCol = c;
+        }
+      }
+
+      if (bestCol >= 0 && bestScore >= 20) {
+        usedCols.add(bestCol);
+        return bestCol;
+      }
+
+      if (fallbackIdx != null &&
+          fallbackIdx >= 0 &&
+          fallbackIdx < headerRow.length &&
+          !usedCols.contains(fallbackIdx)) {
+        usedCols.add(fallbackIdx);
+        return fallbackIdx;
+      }
+
+      return -1;
+    }
+
+    final snoCol = pickColumn(_snoSynonyms);
+    final borrowerCol = pickColumn(
+      _borrowerSynonyms,
+      fallbackIdx: snoCol == 0 ? 1 : 0,
+      contentHint: (v) =>
+          RegExp(r'[A-Za-z]').hasMatch(v) &&
+          _parseFlexibleDate(v) == null &&
+          RepaymentFrequency.tryParse(v) == null,
+    );
+    final startDateCol = pickColumn(
+      _startDateSynonyms,
+      contentHint: (v) => _parseFlexibleDate(v) != null,
+    );
+    final modeCol = pickColumn(
+      _repaymentModeSynonyms,
+      contentHint: (v) => RepaymentFrequency.tryParse(v) != null,
+    );
+    final tenureCol = pickColumn(
+      _tenureSynonyms,
+      contentHint: (v) {
+        final lower = v.toLowerCase();
+        if (lower.contains('year') || lower.contains('yr')) return true;
+        final n = double.tryParse(v.replaceAll(RegExp(r'[^0-9.]'), ''));
+        return n != null && n > 0 && n <= 50;
+      },
+    );
+    final loanAmtCol = pickColumn(
+      _loanAmountSynonyms,
+      contentHint: (v) => _parseNumber(v) > 0,
+    );
+    final repAmtCol = pickColumn(
+      _repaymentAmountSynonyms,
+      contentHint: (v) => _parseNumber(v) > 0,
+    );
+
+    return _HeaderMapping(
+      headerRowIndex: bestRowIdx,
+      snoCol: snoCol,
+      borrowerCol: borrowerCol,
+      loanAmtCol: loanAmtCol,
+      startDateCol: startDateCol,
+      tenureCol: tenureCol,
+      modeCol: modeCol,
+      repAmtCol: repAmtCol,
+    );
+  }
+
+  bool _isSummaryOrTotalRow(List<String> row) {
+    final joined = row.join(' ').trim().toLowerCase();
+    if (joined.isEmpty) return true;
+    final firstCell = row.firstWhere((c) => c.trim().isNotEmpty, orElse: () => '')
+        .trim()
+        .toLowerCase();
+    return firstCell.startsWith('total') ||
+        firstCell.startsWith('grand total') ||
+        firstCell.startsWith('sub total') ||
+        firstCell.startsWith('subtotal') ||
+        firstCell == 'sum';
+  }
+
   List<LoanFollowupRecord> _buildRecordsFromRows(List<List<String>> rows) {
     if (rows.length < 2) return [];
 
-    final headers = rows.first.map(_normalizeKey).toList();
-    int colIndex(List<String> candidates, int defaultIdx) {
-      for (int i = 0; i < headers.length; i++) {
-        if (candidates.contains(headers[i])) return i;
-      }
-      return defaultIdx < headers.length ? defaultIdx : -1;
-    }
+    final mapping = _detectHeaderAndMapping(rows);
+    final int startRowIdx;
+    final int snoCol;
+    final int borrowerCol;
+    final int loanAmtCol;
+    final int startDateCol;
+    final int tenureCol;
+    final int modeCol;
+    final int repAmtCol;
 
-    final snoCol = colIndex(['sno', 's_no', 'sl_no', 'no', 'serial_no'], 0);
-    final nameCol = colIndex([
-      'borrower_name',
-      'borrower',
-      'customer_name',
-      'customer',
-      'name',
-    ], 1);
-    final loanAmtCol = colIndex([
-      'loan_amount',
-      'principal',
-      'principal_amount',
-      'loan',
-      'amount',
-    ], 2);
-    final startDateCol = colIndex([
-      'starting_date',
-      'start_date',
-      'disbursement_date',
-      'disbursed_date',
-      'date',
-    ], 3);
-    final tenureCol = colIndex([
-      'tenure',
-      'tenure_years',
-      'years',
-      'term',
-      'loan_term',
-    ], 4);
-    final modeCol = colIndex([
-      'repayment_mode',
-      'mode',
-      'repayment_frequency',
-      'frequency',
-      'schedule',
-    ], 5);
-    final repAmtCol = colIndex([
-      'repayment_amount',
-      'installment_amount',
-      'installment',
-      'emi',
-      'due_amount',
-    ], 6);
+    if (mapping != null) {
+      startRowIdx = mapping.headerRowIndex + 1;
+      snoCol = mapping.snoCol;
+      borrowerCol = mapping.borrowerCol;
+      loanAmtCol = mapping.loanAmtCol;
+      startDateCol = mapping.startDateCol;
+      tenureCol = mapping.tenureCol;
+      modeCol = mapping.modeCol;
+      repAmtCol = mapping.repAmtCol;
+    } else {
+      // Positional fallback if headers are non-standard/unlabeled
+      startRowIdx = 0;
+      snoCol = -1;
+      borrowerCol = 0;
+      loanAmtCol = 1;
+      startDateCol = 2;
+      tenureCol = 3;
+      modeCol = 4;
+      repAmtCol = 5;
+    }
 
     final today = DateTime.now();
     final list = <LoanFollowupRecord>[];
 
-    for (int r = 1; r < rows.length; r++) {
+    for (int r = startRowIdx; r < rows.length; r++) {
       final row = rows[r];
+      if (_isSummaryOrTotalRow(row)) continue;
+
       String getCell(int idx) => (idx >= 0 && idx < row.length) ? row[idx] : '';
 
-      final borrower = getCell(nameCol).trim();
+      String borrower = getCell(borrowerCol).trim();
+      if (borrower.isEmpty) {
+        // Fallback: pick first text cell that isn't a number, date, or frequency
+        for (final cell in row) {
+          final t = cell.trim();
+          if (t.isEmpty) continue;
+          if (double.tryParse(t.replaceAll(RegExp(r'[,$\s]'), '')) != null) {
+            continue;
+          }
+          if (_parseFlexibleDate(t) != null) continue;
+          if (RepaymentFrequency.tryParse(t) != null) continue;
+          if (RegExp(r'[A-Za-z]').hasMatch(t)) {
+            borrower = t;
+            break;
+          }
+        }
+      }
+
       if (borrower.isEmpty) continue;
 
-      final sno =
-          int.tryParse(getCell(snoCol).replaceAll(RegExp(r'[^0-9]'), '')) ??
+      final sno = int.tryParse(
+            getCell(snoCol).replaceAll(RegExp(r'[^0-9]'), ''),
+          ) ??
           list.length + 1;
 
       final loanAmount = _parseNumber(getCell(loanAmtCol));
       final startDate = _parseFlexibleDate(getCell(startDateCol)) ?? today;
-      final tenureYears =
-          int.tryParse(getCell(tenureCol).replaceAll(RegExp(r'[^0-9]'), '')) ??
-          1;
+      final tenureYears = _parseTenureYears(getCell(tenureCol));
       final mode = RepaymentFrequency.parse(getCell(modeCol));
       final repaymentAmount = _parseNumber(getCell(repAmtCol));
 
@@ -719,7 +934,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           borrowerName: borrower,
           loanAmount: loanAmount,
           startingDate: startDate,
-          tenureYears: tenureYears <= 0 ? 1 : tenureYears,
+          tenureYears: tenureYears,
           repaymentMode: mode,
           repaymentAmount: repaymentAmount,
           paidTermsCount: 0,
@@ -730,11 +945,29 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     return list;
   }
 
-  String _normalizeKey(String input) {
+  int _parseTenureYears(String raw) {
+    final s = raw.trim().toLowerCase();
+    if (s.isEmpty) return 1;
+    final numVal = double.tryParse(s.replaceAll(RegExp(r'[^0-9.]'), ''));
+    if (numVal == null || numVal <= 0) return 1;
+
+    if (s.contains('month') || s.endsWith('m') || s.contains('mos')) {
+      final yrs = (numVal / 12).ceil();
+      return yrs < 1 ? 1 : yrs;
+    }
+    if (s.contains('day') || s.endsWith('d')) {
+      final yrs = (numVal / 365).ceil();
+      return yrs < 1 ? 1 : yrs;
+    }
+    return numVal.round().clamp(1, 100);
+  }
+
+  String _normalizeWords(String input) {
     return input
         .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
-        .replaceAll(RegExp(r'^_+|_+$'), '');
+        .replaceAll(RegExp(r'[^a-z0-9]+'), ' ')
+        .trim()
+        .replaceAll(RegExp(r'\s+'), ' ');
   }
 
   double _parseNumber(String raw) {
@@ -763,8 +996,10 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       'yyyy/MM/dd',
       'dd-MM-yyyy',
       'MM-dd-yyyy',
+      'dd.MM.yyyy',
       'MMM dd, yyyy',
       'dd MMM yyyy',
+      'MMMM dd, yyyy',
     ];
     for (final p in patterns) {
       try {
@@ -799,15 +1034,12 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         .where((r) => r.classificationStatus(now) == 'Normal')
         .length;
     final arrearsCount = _records.where((r) => r.isInArrears(now)).length;
-    final passCount = _records
-        .where((r) => r.classificationStatus(now) == 'Pass')
-        .length;
-    final smCount = _records
-        .where((r) => r.classificationStatus(now) == 'SM')
-        .length;
-    final nplCount = _records
-        .where((r) => r.classificationStatus(now) == 'NPL')
-        .length;
+    final passCount =
+        _records.where((r) => r.classificationStatus(now) == 'Pass').length;
+    final smCount =
+        _records.where((r) => r.classificationStatus(now) == 'SM').length;
+    final nplCount =
+        _records.where((r) => r.classificationStatus(now) == 'NPL').length;
 
     return Scaffold(
       backgroundColor: AppTheme.backgroundLight,
@@ -1217,4 +1449,26 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       ),
     );
   }
+}
+
+class _HeaderMapping {
+  final int headerRowIndex;
+  final int snoCol;
+  final int borrowerCol;
+  final int loanAmtCol;
+  final int startDateCol;
+  final int tenureCol;
+  final int modeCol;
+  final int repAmtCol;
+
+  const _HeaderMapping({
+    required this.headerRowIndex,
+    required this.snoCol,
+    required this.borrowerCol,
+    required this.loanAmtCol,
+    required this.startDateCol,
+    required this.tenureCol,
+    required this.modeCol,
+    required this.repAmtCol,
+  });
 }
