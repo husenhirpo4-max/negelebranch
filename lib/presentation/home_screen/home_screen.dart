@@ -832,7 +832,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   ],
                 ),
                 actions: [
-                  // ── More ▾ menu ──────────────────────────────────────────
                   PopupMenuButton<String>(
                     tooltip: 'More',
                     offset: const Offset(0, 48),
@@ -866,7 +865,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     itemBuilder: (ctx) {
                       final items = <PopupMenuEntry<String>>[];
 
-                      // Report Management — managers/directors/superadmin
                       if (_isManagerOrDirector || _isAreaManager) {
                         items.add(
                           PopupMenuItem<String>(
@@ -880,7 +878,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         );
                       }
 
-                      // Password Activity
                       if (_isManagerOrDirector || _isAreaManager) {
                         items.add(
                           PopupMenuItem<String>(
@@ -894,7 +891,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         );
                       }
 
-                      // Task Assignment Report
                       if (_isManagerOrDirector ||
                           _isAreaManager ||
                           _canCreateTasks) {
@@ -910,7 +906,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         );
                       }
 
-                      // Performer Ranking Report
                       if (_isManagerOrDirector || _isAreaManager) {
                         items.add(
                           PopupMenuItem<String>(
@@ -924,7 +919,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         );
                       }
 
-                      // Comparison — Plan → Comparison
                       if (_isManagerOrDirector || _isAreaManager) {
                         items.add(
                           PopupMenuItem<String>(
@@ -938,7 +932,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         );
                       }
 
-                      // Business Card — managers only
                       if (_isManagerOrDirector || _isAreaManager) {
                         items.add(
                           PopupMenuItem<String>(
@@ -952,7 +945,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         );
                       }
 
-                      // App Version Management — hussienh only
                       if (_isHussienh) {
                         items.add(
                           PopupMenuItem<String>(
@@ -966,7 +958,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         );
                       }
 
-                      // Ekub Report — hussienh only
                       if (_isHussienh) {
                         items.add(
                           PopupMenuItem<String>(
@@ -980,7 +971,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         );
                       }
 
-                      // Daily Notes & Reminders — branch managers (not area/director)
                       if (_isManagerOrDirector &&
                           !_isAreaManager &&
                           !_isDirector) {
@@ -1142,7 +1132,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // User info card
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
@@ -1243,10 +1232,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           onTap: () => context.push(AppRoutes.myTasksScreen),
         ),
         const SizedBox(height: 16),
-        // Role-based menu dropdown
         _buildMenuGrid(theme),
         const SizedBox(height: 12),
-        // More menu section below Quick Access
         _buildMoreMenuSection(theme),
         const SizedBox(height: 16),
         HomeRecentSubmissionsWidget(
@@ -1532,7 +1519,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Manager/Director header card
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
@@ -1627,10 +1613,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ),
         ),
         const SizedBox(height: 12),
-        // Role-based menu dropdown
         _buildMenuGrid(theme),
         const SizedBox(height: 12),
-        // More menu section below Quick Access
         _buildMoreMenuSection(theme),
         const SizedBox(height: 16),
         _buildDeveloperBadge(theme),
