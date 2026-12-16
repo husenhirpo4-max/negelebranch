@@ -13,6 +13,7 @@ import '../presentation/ekub_report_screen/ekub_report_screen.dart';
 import '../presentation/employee_activity_report_screen/employee_activity_report_screen.dart';
 import '../presentation/employees_data_screen/employees_data_screen.dart';
 import '../presentation/home_screen/home_screen.dart';
+import '../presentation/loan_followup_screen/loan_followup_screen.dart';
 import '../presentation/manager_staff_panel_screen/manager_staff_panel_screen.dart';
 import '../presentation/mapping_request_screen/mapping_request_screen.dart';
 import '../presentation/mapping_request_screen/manager_mapping_requests_screen.dart';
@@ -100,6 +101,7 @@ class AppRoutes {
   static const String managerRequestsScreen = '/manager-requests-screen';
   static const String planScreen = '/plan-screen';
   static const String depositPerformanceScreen = '/deposit-performance-screen';
+  static const String loanFollowupScreen = '/loan-followup-screen';
   static const String arsiNegeleScorecard = '/arsi-negele-scorecard';
   static const String comparisonScreen = '/comparison-screen';
   static const String businessCardScreen = '/business-card-screen';
@@ -675,6 +677,27 @@ final GoRouter appRouter = GoRouter(
       pageBuilder: (context, state) => CustomTransitionPage(
         key: state.pageKey,
         child: const DepositPerformanceScreen(),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) {
+          return SlideTransition(
+            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
+                .animate(
+                  CurvedAnimation(
+                    parent: animation,
+                    curve: Curves.easeOutCubic,
+                  ),
+                ),
+            child: child,
+          );
+        },
+        transitionDuration: const Duration(milliseconds: 280),
+      ),
+    ),
+    // Loan Followup
+    GoRoute(
+      path: AppRoutes.loanFollowupScreen,
+      pageBuilder: (context, state) => CustomTransitionPage(
+        key: state.pageKey,
+        child: const LoanFollowupScreen(),
         transitionsBuilder: (context, animation, secondaryAnimation, child) {
           return SlideTransition(
             position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
