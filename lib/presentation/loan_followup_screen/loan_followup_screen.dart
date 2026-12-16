@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:xml' as xml;
 
 import 'package:archive/archive.dart';
+import 'package:excel2003/excel2003.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -114,8 +115,8 @@ class LoanFollowupRecord {
     return DateTime(year, month, day);
   }
 
-  /// Adds [periodNumber] (1-based installment index) to [startingDate]
-  /// according to [repaymentMode] without double-counting.
+  /// Adds [installmentNumber] (1-based) to [startingDate] according to
+  /// [repaymentMode] without double-counting.
   DateTime dueDateForInstallment(int installmentNumber) {
     final n = installmentNumber < 1 ? 1 : installmentNumber;
     final start = _dateOnly(startingDate);
@@ -160,9 +161,8 @@ class LoanFollowupRecord {
     }
   }
 
-  /// Active installment number (1-based) to evaluate against [referenceDate].
-  /// When the user ticks `Pa` for the current overdue/due period, it ignores
-  /// that period as paid and moves forward to the next period within tenure.
+  /// Active installment number (1-based) evaluated against [referenceDate].
+  /// Advances cleanly across settled installments while respecting tenure.
   int activeInstallmentNumber(DateTime referenceDate) {
     final today = _dateOnly(referenceDate);
     final start = _dateOnly(startingDate);
@@ -172,29 +172,25 @@ class LoanFollowupRecord {
       return (settledInstallments + 1).clamp(1, maxInst);
     }
 
-    int candidate = (settledInstallments + 1).clamp(1, maxInst);
-    if (isPaidActivePeriod && candidate < maxInst) {
-      candidate = (settledInstallments + 1).clamp(1, maxInst);
-    }
-    return candidate;
+    return (settledInstallments + 1).clamp(1, maxInst);
   }
 
   DateTime activeRepaymentDueDate(DateTime referenceDate) {
     return dueDateForInstallment(activeInstallmentNumber(referenceDate));
   }
 
-  /// Positive = days AFTER repayment due date (overdue).
-  /// Negative = days BEFORE repayment due date (countdown remaining).
+  /// Positive = days AFTER repayment due date (count up).
+  /// Negative = days BEFORE repayment due date (count down).
   int daysAfterDueDate(DateTime referenceDate) {
     final today = _dateOnly(referenceDate);
     final due = _dateOnly(activeRepaymentDueDate(today));
     return today.difference(due).inDays;
   }
 
-  /// Returns:
-  /// - `'Normal'` when repayment date is not yet reached (`daysAfterDueDate < 0`)
-  ///   or when the current period is marked paid (`isPaidActivePeriod` and not overdue).
-  /// - `'Pass'` when due/overdue from 0 to 30 days (`0 <= days <= 30`) and unpaid.
+  /// Status classification:
+  /// - `'Normal'` when repayment date is not yet due (`daysAfterDueDate < 0`)
+  ///   or when the current period is marked paid (`isPaidActivePeriod`).
+  /// - `'Pass'` when due/passed from 0 to 30 days (`0 <= days <= 30`) and unpaid.
   /// - `'SM'` (Special Mention) when passed 31 to 90 days (`31 <= days <= 90`) and unpaid.
   /// - `'NPL'` (Non-Performing Loan) when passed above 90 days (`days > 90`) and unpaid.
   String classificationStatus(DateTime referenceDate) {
@@ -220,9 +216,8 @@ class LoanFollowupRecord {
     return days >= 0 && !isPaidActivePeriod;
   }
 
-  /// `Pa` (Paid) tick box state:
-  /// - Checked when counting down before due date (`days < 0`) or when marked paid.
-  /// - Unchecked when due/overdue and not paid (`Np`).
+  /// `Pa` (Paid) tick box:
+  /// Checked when counting down before due date (`days < 0`) or when marked paid.
   bool paTicked(DateTime referenceDate) {
     if (daysAfterDueDate(referenceDate) < 0) {
       return true;
@@ -230,13 +225,13 @@ class LoanFollowupRecord {
     return isPaidActivePeriod;
   }
 
-  /// `Np` (Not Paid) tick box state:
-  /// - Always the opposite of `Pa` so ticking `Pa` clears `Np` and vice versa.
+  /// `Np` (Not Paid) tick box:
+  /// Always opposite of `Pa` so ticking `Pa` clears `Np` and vice versa.
   bool npTicked(DateTime referenceDate) => !paTicked(referenceDate);
 
-  /// User ticks `Pa`: clears `Np`, marks the current repayment period as paid,
-  /// advances the installment count within tenure, and updates due date/status.
-  void onTickPa(DateTime referenceDate) {
+  /// User ticks `Pa`: clears `Np`, marks current period paid, advances
+  /// settled installments within tenure, and recalculates due date/status.
+  void onTickPa() {
     final maxInst = maxInstallments;
     if (settledInstallments < maxInst) {
       settledInstallments++;
@@ -244,8 +239,8 @@ class LoanFollowupRecord {
     isPaidActivePeriod = true;
   }
 
-  /// User ticks `Np`: clears `Pa`, marks the current repayment period as unpaid,
-  /// and restores overdue/arrears tracking on the current repayment date.
+  /// User ticks `Np`: clears `Pa`, marks current period unpaid, and restores
+  /// overdue/arrears tracking on the current repayment date.
   void onTickNp() {
     isPaidActivePeriod = false;
     if (settledInstallments > 0) {
@@ -360,8 +355,10 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       final ext = (file.extension ?? '').toLowerCase();
       final List<List<String>> tableRows;
 
-      if (ext == 'xlsx' || ext == 'xls') {
-        tableRows = _parseSpreadsheetBinary(bytes, ext);
+      if (ext == 'xls') {
+        tableRows = _parseXlsOrFallback(bytes, ext);
+      } else if (ext == 'xlsx') {
+        tableRows = _parseXlsxOrFallback(bytes, ext);
       } else {
         tableRows = _parseDelimitedText(utf8.decode(bytes, allowMalformed: true));
       }
@@ -369,7 +366,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       final mappedLoans = _buildRecordsFromRows(tableRows);
       if (mappedLoans.isEmpty) {
         throw Exception(
-          'No borrower loan rows could be parsed. Check that your sheet includes Borrower Name, Loan Amount, Starting Date, Tenure, Repayment Mode, and Repayment Amount.',
+          'No borrower loan rows could be parsed. Ensure your sheet includes Borrower Name, Loan Amount, Starting Date, Tenure, Repayment Mode, and Repayment Amount.',
         );
       }
 
@@ -388,11 +385,40 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     }
   }
 
-  /// Parses `.xlsx` ZIP archives flexibly (finding any worksheet XML path and
-  /// sharedStrings XML), with fallback to XML/CSV text if uncompressed or
-  /// exported as HTML/CSV/TSV.
-  List<List<String>> _parseSpreadsheetBinary(Uint8List bytes, String ext) {
-    // 1. Try ZIP archive (.xlsx / zipped spreadsheets)
+  /// Parses legacy `.xls` (BIFF8 via `excel2003`) with fallback to `.xlsx` ZIP,
+  /// XML, or delimited text (since some exported `.xls` files are actually XML/HTML/CSV).
+  List<List<String>> _parseXlsOrFallback(Uint8List bytes, String ext) {
+    try {
+      final dynamic xlsDoc = Excel2003.fromBytes(bytes);
+      final dynamic sheets = xlsDoc.sheets;
+      if (sheets != null && sheets.isNotEmpty) {
+        final dynamic firstSheet = sheets.values.first;
+        final List<List<String>> out = [];
+        final int maxRows = (firstSheet.maxRows as int?) ?? 0;
+        final int maxCols = (firstSheet.maxCols as int?) ?? 0;
+        for (int r = 0; r < maxRows; r++) {
+          final List<String> rowCells = [];
+          for (int c = 0; c < maxCols; c++) {
+            final cell = firstSheet.cell(r, c);
+            final val = cell?.value;
+            rowCells.add(val == null ? '' : val.toString().trim());
+          }
+          if (rowCells.any((cell) => cell.isNotEmpty)) {
+            out.add(rowCells);
+          }
+        }
+        if (out.isNotEmpty) return out;
+      }
+    } catch (_) {
+      // Fall through to xlsx/xml/text fallback
+    }
+
+    return _parseXlsxOrFallback(bytes, ext);
+  }
+
+  /// Parses `.xlsx` ZIP archives flexibly (any worksheet XML path + sharedStrings),
+  /// with fallback to raw XML or CSV/TSV text.
+  List<List<String>> _parseXlsxOrFallback(Uint8List bytes, String ext) {
     try {
       final archive = ZipDecoder().decodeBytes(bytes, verify: false);
       if (archive.isNotEmpty) {
@@ -440,10 +466,9 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         }
       }
     } catch (_) {
-      // Fall through to text/XML/CSV fallback below.
+      // Fall through to raw XML/CSV fallback
     }
 
-    // 2. Fallback: raw text/XML/CSV content inside file
     final decoded = utf8.decode(bytes, allowMalformed: true);
     if (decoded.trimLeft().startsWith('<')) {
       try {
@@ -456,7 +481,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     if (delimited.isNotEmpty) return delimited;
 
     throw Exception(
-      'Could not read .$ext workbook structure. Save/export your sheet as .xlsx or .csv and try again.',
+      'Could not read .$ext workbook. Please export/save the sheet as .xlsx or .csv and try again.',
     );
   }
 
@@ -726,7 +751,6 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     final s = raw.trim();
     if (s.isEmpty) return null;
 
-    // Handle Excel serial date numbers (days since 1899-12-30)
     final numeric = double.tryParse(s);
     if (numeric != null && numeric > 20000 && numeric < 80000) {
       final epoch = DateTime(1899, 12, 30);
@@ -1009,7 +1033,9 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
               onPressed: _isLoadingFile ? null : _handleUploadSheet,
               icon: const Icon(Icons.upload_file_rounded, size: 18),
               label: Text(
-                _isLoadingFile ? 'Uploading...' : 'Upload Excel / CSV (Up to 50 MB)',
+                _isLoadingFile
+                    ? 'Uploading...'
+                    : 'Upload Excel / CSV (Up to 50 MB)',
               ),
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppTheme.accent,
@@ -1107,7 +1133,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                           color: Colors.green.shade700,
                           onTap: () {
                             setState(() {
-                              rec.onTickPa(now);
+                              rec.onTickPa();
                             });
                           },
                         ),
