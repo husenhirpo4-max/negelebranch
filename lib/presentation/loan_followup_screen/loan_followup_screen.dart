@@ -163,7 +163,12 @@ class _LoanPersistenceStore {
 String preserveLeadingZeros(String? raw) {
   if (raw == null) return '';
   final trimmed = raw.trim();
-  if (trimmed.isEmpty || trimmed == '—' || trimmed.toLowerCase() == 'nan') {
+  if (trimmed.isEmpty ||
+      trimmed == '—' ||
+      trimmed == '-' ||
+      trimmed.toLowerCase() == 'nan' ||
+      trimmed.toLowerCase() == 'none' ||
+      trimmed.toLowerCase() == 'null') {
     return '';
   }
   final scientific = RegExp(r'^[+-]?[0-9]+(?:\.[0-9]+)?[eE][+-]?[0-9]+$');
@@ -175,6 +180,10 @@ String preserveLeadingZeros(String? raw) {
       }
       return parsed.toString();
     }
+  }
+  final plainDecimalInt = RegExp(r'^([0-9]+)\.0+$').firstMatch(trimmed);
+  if (plainDecimalInt != null) {
+    return plainDecimalInt.group(1)!;
   }
   return trimmed;
 }
@@ -896,12 +905,13 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
 
     final captureKey = GlobalKey();
     final now = DateTime.now();
-    final rows = _visibleRecords;
+    final rows = List<LoanFollowupRecord>.from(_visibleRecords);
+    final safePixelRatio = rows.length > 100 ? 1.5 : 2.5;
 
     final entry = OverlayEntry(
       builder: (_) => Positioned(
-        left: -20000,
-        top: -20000,
+        left: -25000,
+        top: -25000,
         child: Material(
           color: Colors.white,
           child: RepaintBoundary(
@@ -938,7 +948,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     overlay.insert(entry);
 
     try {
-      await Future<void>.delayed(const Duration(milliseconds: 60));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
       await WidgetsBinding.instance.endOfFrame;
 
       final boundary = captureKey.currentContext?.findRenderObject()
@@ -947,7 +957,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         throw Exception('Could not prepare full view for PNG export.');
       }
 
-      final ui.Image image = await boundary.toImage(pixelRatio: 3.0);
+      final ui.Image image = await boundary.toImage(pixelRatio: safePixelRatio);
       final ByteData? byteData =
           await image.toByteData(format: ui.ImageByteFormat.png);
       image.dispose();
@@ -1726,7 +1736,6 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     final s = raw.trim();
     if (s.isEmpty) return null;
 
-    // 1. Excel serial date numbers (e.g., 45307.0 -> 2024-01-16, 54439.0 -> 2049-01-16).
     final numeric = double.tryParse(s);
     if (numeric != null && numeric >= 20000 && numeric <= 80000) {
       final epoch = DateTime(1899, 12, 30);
@@ -1734,8 +1743,6 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       return DateTime(dt.year, dt.month, dt.day);
     }
 
-    // 2. Slash-separated dates: handles MM/dd/yyyy, M/d/yyyy, and unambiguous dd/MM/yyyy
-    // (such as "01/27/2026", "12/1/2016", or "25/04/2024").
     final slashMatch =
         RegExp(r'^(\d{1,2})\s*/\s*(\d{1,2})\s*/\s*(\d{4})$').firstMatch(s);
     if (slashMatch != null) {
@@ -1767,7 +1774,6 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       }
     }
 
-    // 3. Other common date formats.
     final patterns = [
       'yyyy-MM-dd',
       'yyyy/MM/dd',
@@ -2718,8 +2724,9 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                       rec.overLeftDateColumnText(now),
                       style: TextStyle(
                         fontWeight: FontWeight.w700,
-                        color:
-                            isOverdue ? Colors.red.shade700 : Colors.green.shade800,
+                        color: isOverdue
+                            ? Colors.red.shade700
+                            : Colors.green.shade800,
                       ),
                     ),
                   ),
