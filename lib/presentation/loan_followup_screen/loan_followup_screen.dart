@@ -185,6 +185,8 @@ String? normalizeEthiopianMobile(String? raw) {
   return null;
 }
 
+/// Calculates loan tenure in years directly from Starting Date to End Date.
+/// Example: 27/01/2025 to 27/01/2028 -> 3 Years.
 int calculateTenureYearsFromDates(DateTime start, DateTime end) {
   final s = DateTime(start.year, start.month, start.day);
   final e = DateTime(end.year, end.month, end.day);
@@ -291,14 +293,13 @@ class LoanFollowupRecord {
   final double loanAmount;
   final DateTime startingDate;
   final DateTime endDate;
-  final bool hasSheetEndDate;
   final int tenureYears;
   final RepaymentFrequency repaymentMode;
   final double repaymentAmount;
   final String phoneNumber;
 
-  bool manualPaidOverride;
-  bool manualUnpaidOverride;
+  int paidTermsCount;
+  bool forceUnpaidActiveTerm;
 
   LoanFollowupRecord({
     required this.serialNo,
@@ -306,22 +307,29 @@ class LoanFollowupRecord {
     required this.loanAmount,
     required this.startingDate,
     DateTime? endDate,
-    bool? hasSheetEndDate,
-    int? tenureYears,
+    int? fallbackTenureYears,
     required this.repaymentMode,
     required this.repaymentAmount,
     this.phoneNumber = '',
-    this.manualPaidOverride = false,
-    this.manualUnpaidOverride = false,
-  })  : hasSheetEndDate = hasSheetEndDate ?? (endDate != null),
-        endDate = endDate ??
-            _addMonths(
-              _dateOnly(startingDate),
-              (tenureYears ?? 1).clamp(1, 100) * 12,
-            ),
-        tenureYears = endDate != null
-            ? calculateTenureYearsFromDates(startingDate, endDate)
-            : (tenureYears ?? 1).clamp(1, 100);
+    this.paidTermsCount = 0,
+    this.forceUnpaidActiveTerm = false,
+  })  : endDate = _dateOnly(
+          endDate ??
+              _addMonths(
+                _dateOnly(startingDate),
+                (fallbackTenureYears ?? 1).clamp(1, 100) * 12,
+              ),
+        ),
+        tenureYears = calculateTenureYearsFromDates(
+          startingDate,
+          _dateOnly(
+            endDate ??
+                _addMonths(
+                  _dateOnly(startingDate),
+                  (fallbackTenureYears ?? 1).clamp(1, 100) * 12,
+                ),
+          ),
+        );
 
   Map<String, dynamic> toJson() => {
         'serialNo': serialNo,
@@ -329,13 +337,12 @@ class LoanFollowupRecord {
         'loanAmount': loanAmount,
         'startingDate': startingDate.toIso8601String(),
         'endDate': endDate.toIso8601String(),
-        'hasSheetEndDate': hasSheetEndDate,
         'tenureYears': tenureYears,
         'repaymentMode': repaymentMode.name,
         'repaymentAmount': repaymentAmount,
         'phoneNumber': phoneNumber,
-        'manualPaidOverride': manualPaidOverride,
-        'manualUnpaidOverride': manualUnpaidOverride,
+        'paidTermsCount': paidTermsCount,
+        'forceUnpaidActiveTerm': forceUnpaidActiveTerm,
       };
 
   factory LoanFollowupRecord.fromJson(Map<String, dynamic> map) {
@@ -346,28 +353,25 @@ class LoanFollowupRecord {
     );
     final rawPhone = (map['phoneNumber'] ?? '').toString();
     final formattedPhone = normalizeEthiopianMobile(rawPhone) ?? '';
-    final start = DateTime.tryParse((map['startingDate'] ?? '').toString()) ??
-        DateTime.now();
+    final start = _dateOnly(
+      DateTime.tryParse((map['startingDate'] ?? '').toString()) ??
+          DateTime.now(),
+    );
     final parsedEnd = DateTime.tryParse((map['endDate'] ?? '').toString());
-    final sheetEndFlag = map['hasSheetEndDate'] == true;
-    final effectiveEnd = (sheetEndFlag || parsedEnd != null) ? parsedEnd : null;
-    final parsedTenure = (map['tenureYears'] as num?)?.toInt() ?? 1;
+    final fallbackTenure = (map['tenureYears'] as num?)?.toInt() ?? 1;
 
     return LoanFollowupRecord(
       serialNo: (map['serialNo'] as num?)?.toInt() ?? 1,
       borrowerName: (map['borrowerName'] ?? '').toString(),
       loanAmount: (map['loanAmount'] as num?)?.toDouble() ?? 0.0,
       startingDate: start,
-      endDate: effectiveEnd,
-      hasSheetEndDate: effectiveEnd != null,
-      tenureYears: effectiveEnd != null
-          ? calculateTenureYearsFromDates(start, effectiveEnd)
-          : parsedTenure,
+      endDate: parsedEnd,
+      fallbackTenureYears: fallbackTenure,
       repaymentMode: mode,
       repaymentAmount: (map['repaymentAmount'] as num?)?.toDouble() ?? 0.0,
       phoneNumber: formattedPhone,
-      manualPaidOverride: map['manualPaidOverride'] == true,
-      manualUnpaidOverride: map['manualUnpaidOverride'] == true,
+      paidTermsCount: (map['paidTermsCount'] as num?)?.toInt() ?? 0,
+      forceUnpaidActiveTerm: map['forceUnpaidActiveTerm'] == true,
     );
   }
 
@@ -382,62 +386,152 @@ class LoanFollowupRecord {
     return DateTime(year, month, day);
   }
 
-  /// Due Date / End Date is the single date sourced from the uploaded sheet
-  /// (falling back to startingDate + tenureYears when no sheet due/end date exists).
-  DateTime get dueOrEndDate => _dateOnly(endDate);
+  /// Builds scheduled installment dates from Starting Date using Repayment Mode
+  /// up to End Date (which also serves as the final Due Date).
+  List<DateTime> get scheduledInstallmentDates {
+    final start = _dateOnly(startingDate);
+    final end = _dateOnly(endDate);
+    if (!end.isAfter(start)) return [end];
 
-  int daysAfterDueDate(DateTime referenceDate) {
+    final dates = <DateTime>[];
+    final stepMonths = repaymentMode.monthsPerPeriod;
+    int step = 1;
+
+    while (step <= 1200) {
+      final candidate = _addMonths(start, step * stepMonths);
+      if (!candidate.isBefore(end)) {
+        break;
+      }
+      dates.add(candidate);
+      step++;
+    }
+
+    if (dates.isEmpty || dates.last != end) {
+      dates.add(end);
+    }
+    return dates;
+  }
+
+  int get totalPeriodsInTenure => scheduledInstallmentDates.length;
+
+  DateTime dueDateForTerm(int termNumber) {
+    final schedule = scheduledInstallmentDates;
+    if (schedule.isEmpty) return _dateOnly(endDate);
+    final idx = (termNumber - 1).clamp(0, schedule.length - 1);
+    return schedule[idx];
+  }
+
+  List<DateTime> _allDueDatesUpTo(DateTime referenceDate) {
     final today = _dateOnly(referenceDate);
-    return today.difference(dueOrEndDate).inDays;
+    final dueDates = <DateTime>[];
+    for (final d in scheduledInstallmentDates) {
+      if (!d.isAfter(today)) {
+        dueDates.add(d);
+      } else {
+        break;
+      }
+    }
+    return dueDates;
   }
 
-  bool isInArrears(DateTime referenceDate) {
-    if (manualPaidOverride) return false;
-    if (manualUnpaidOverride) return true;
-    return daysAfterDueDate(referenceDate) > 0;
+  List<DateTime> unpaidDueDates(DateTime referenceDate) {
+    final allDue = _allDueDatesUpTo(referenceDate);
+    final skip = paidTermsCount.clamp(0, allDue.length);
+    final remaining = allDue.sublist(skip);
+
+    if (remaining.isEmpty && forceUnpaidActiveTerm) {
+      final nextTerm = (paidTermsCount + 1).clamp(1, totalPeriodsInTenure);
+      return [dueDateForTerm(nextTerm)];
+    }
+    return remaining;
   }
 
+  /// Active date shown in Over/Left Date: earliest unpaid past-or-today
+  /// installment date, or next scheduled installment date up to End Date.
+  DateTime activeDueDate(DateTime referenceDate) {
+    final unpaid = unpaidDueDates(referenceDate);
+    if (unpaid.isNotEmpty) {
+      return unpaid.first;
+    }
+    final nextTerm = (paidTermsCount + 1).clamp(1, totalPeriodsInTenure);
+    return dueDateForTerm(nextTerm);
+  }
+
+  /// Positive = days overdue (after due date); Negative = days left (before due date).
+  int daysDeltaFromDueDate(DateTime referenceDate) {
+    final today = _dateOnly(referenceDate);
+    final due = _dateOnly(activeDueDate(today));
+    return today.difference(due).inDays;
+  }
+
+  /// Status is calculated directly from Over/Left Date:
+  /// - Before/on due date (or all due installments paid): Normal
+  /// - 1 to 30 days past Over/Left Date: Pass
+  /// - 31 to 90 days past Over/Left Date: SM
+  /// - More than 90 days past Over/Left Date: NPL
   String classificationStatus(DateTime referenceDate) {
-    if (manualPaidOverride) return 'Normal';
-    if (!manualUnpaidOverride && daysAfterDueDate(referenceDate) <= 0) {
+    final unpaid = unpaidDueDates(referenceDate);
+    if (unpaid.isEmpty) {
       return 'Normal';
     }
-    final days = daysAfterDueDate(referenceDate);
-    if (days <= 30) {
+    final deltaDays = daysDeltaFromDueDate(referenceDate);
+    if (deltaDays <= 0) {
+      return 'Normal';
+    }
+    if (deltaDays <= 30) {
       return 'Pass';
     }
-    if (days <= 90) {
+    if (deltaDays <= 90) {
       return 'SM';
     }
     return 'NPL';
+  }
+
+  bool isInArrears(DateTime referenceDate) {
+    final unpaid = unpaidDueDates(referenceDate);
+    if (unpaid.isEmpty) return false;
+    return daysDeltaFromDueDate(referenceDate) > 0;
   }
 
   bool paTicked(DateTime referenceDate) => !isInArrears(referenceDate);
 
   bool npTicked(DateTime referenceDate) => isInArrears(referenceDate);
 
-  void onTickPa() {
-    manualPaidOverride = true;
-    manualUnpaidOverride = false;
+  void onTickPa(DateTime referenceDate) {
+    forceUnpaidActiveTerm = false;
+    final dueUpToToday = _allDueDatesUpTo(referenceDate).length;
+    final maxAllowed = dueUpToToday > paidTermsCount
+        ? dueUpToToday
+        : (paidTermsCount + 1).clamp(1, totalPeriodsInTenure);
+    if (paidTermsCount < maxAllowed && paidTermsCount < totalPeriodsInTenure) {
+      paidTermsCount++;
+    }
   }
 
   void onTickNp() {
-    manualUnpaidOverride = true;
-    manualPaidOverride = false;
+    if (paidTermsCount > 0) {
+      paidTermsCount--;
+      forceUnpaidActiveTerm = false;
+    } else {
+      forceUnpaidActiveTerm = true;
+    }
   }
 
   String overLeftDateColumnText(DateTime referenceDate) {
-    final formattedDate = DateFormat('dd/MM/yyyy').format(dueOrEndDate);
-    final days = daysAfterDueDate(referenceDate);
+    final due = activeDueDate(referenceDate);
+    final formattedDue = DateFormat('dd/MM/yyyy').format(due);
+    final delta = daysDeltaFromDueDate(referenceDate);
+    final unpaidCount = unpaidDueDates(referenceDate).length;
+    final termSuffix = unpaidCount > 1 ? ' · $unpaidCount terms due' : '';
 
-    if (days < 0) {
-      final left = days.abs();
-      return '$formattedDate ($left ${left == 1 ? 'day' : 'days'} left)';
+    if (delta < 0) {
+      final left = delta.abs();
+      return '$formattedDue ($left ${left == 1 ? 'day' : 'days'} left)';
     }
-    if (days == 0) {
-      return '$formattedDate (Due today / 0 days over)';
+    if (delta == 0) {
+      return '$formattedDue (Due today / 0 days over$termSuffix)';
     }
-    return '$formattedDate ($days ${days == 1 ? 'day' : 'days'} over)';
+    return '$formattedDue ($delta ${delta == 1 ? 'day' : 'days'} over$termSuffix)';
   }
 }
 
@@ -1059,7 +1153,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     'date',
   };
 
-  /// Due Date and End Date represent the same date from the uploaded document.
+  /// Due Date and End Date represent the same date sourced from the uploaded sheet.
   static const _dueOrEndDateSynonyms = {
     'due_date', 'due date', 'end_date', 'end date', 'ending_date',
     'ending date', 'maturity_date', 'maturity date', 'expiry_date',
@@ -1359,22 +1453,13 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
 
       final loanAmount = _parseNumber(getCell(loanAmtCol));
       final startDate = _parseFlexibleDate(getCell(startDateCol)) ?? today;
-      final parsedSheetDate = _parseFlexibleDate(getCell(endDateCol));
-      final parsedTenureYears = _parseTenureYears(getCell(tenureCol));
-
-      final DateTime resolvedDate;
-      final int tenureYears;
-      if (parsedSheetDate != null) {
-        resolvedDate = parsedSheetDate;
-        tenureYears = calculateTenureYearsFromDates(startDate, parsedSheetDate);
-      } else {
-        tenureYears = parsedTenureYears;
-        resolvedDate = LoanFollowupRecord._addMonths(
-          LoanFollowupRecord._dateOnly(startDate),
-          tenureYears * 12,
-        );
-      }
-
+      final parsedEndDate = _parseFlexibleDate(getCell(endDateCol));
+      final fallbackTenureYears = _parseTenureYears(getCell(tenureCol));
+      final resolvedEndDate = parsedEndDate ??
+          LoanFollowupRecord._addMonths(
+            LoanFollowupRecord._dateOnly(startDate),
+            fallbackTenureYears * 12,
+          );
       final mode = RepaymentFrequency.parse(getCell(modeCol));
       final repaymentAmount = _parseNumber(getCell(repAmtCol));
 
@@ -1388,12 +1473,12 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           borrowerName: borrower,
           loanAmount: loanAmount,
           startingDate: startDate,
-          endDate: resolvedDate,
-          hasSheetEndDate: parsedSheetDate != null,
-          tenureYears: tenureYears,
+          endDate: resolvedEndDate,
+          fallbackTenureYears: fallbackTenureYears,
           repaymentMode: mode,
           repaymentAmount: repaymentAmount,
           phoneNumber: phone,
+          paidTermsCount: 0,
         ),
       );
     }
@@ -2243,7 +2328,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                       final color = _badgeColor(status);
                       final pa = rec.paTicked(now);
                       final np = rec.npTicked(now);
-                      final daysAfter = rec.daysAfterDueDate(now);
+                      final deltaDays = rec.daysDeltaFromDueDate(now);
                       final formattedPhone =
                           normalizeEthiopianMobile(rec.phoneNumber);
 
@@ -2259,7 +2344,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                           ),
                           DataCell(Text(_moneyFormat.format(rec.loanAmount))),
                           DataCell(Text(_dateFormat.format(rec.startingDate))),
-                          DataCell(Text(_dateFormat.format(rec.dueOrEndDate))),
+                          DataCell(Text(_dateFormat.format(rec.endDate))),
                           DataCell(
                             Text(
                               '${rec.tenureYears} ${rec.tenureYears == 1 ? 'Year' : 'Years'}',
@@ -2298,7 +2383,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                                   isTicked: pa,
                                   color: Colors.green.shade700,
                                   onTap: () async {
-                                    setState(() => rec.onTickPa());
+                                    setState(() => rec.onTickPa(now));
                                     await _persistCurrentDocument();
                                   },
                                 ),
@@ -2320,7 +2405,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                               rec.overLeftDateColumnText(now),
                               style: TextStyle(
                                 fontWeight: FontWeight.w600,
-                                color: daysAfter > 0
+                                color: deltaDays > 0
                                     ? Colors.red.shade700
                                     : Colors.green.shade800,
                               ),
