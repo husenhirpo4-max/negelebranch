@@ -13,18 +13,61 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:web/web.dart' as web;
 
+enum BranchStaffRole {
+  branchManager,
+  relationshipOfficer;
+
+  String get label {
+    switch (this) {
+      case BranchStaffRole.branchManager:
+        return 'Branch Manager';
+      case BranchStaffRole.relationshipOfficer:
+        return 'Relationship Officer (RO)';
+    }
+  }
+
+  bool get canManageBranchSheet => this == BranchStaffRole.branchManager;
+  bool get canAmendStatus =>
+      this == BranchStaffRole.branchManager ||
+      this == BranchStaffRole.relationshipOfficer;
+
+  static BranchStaffRole parse(String? raw) {
+    final s = (raw ?? '').trim().toLowerCase();
+    if (s == 'ro' ||
+        s == 'relationship_officer' ||
+        s == 'relationship officer' ||
+        s.contains('relationship')) {
+      return BranchStaffRole.relationshipOfficer;
+    }
+    return BranchStaffRole.branchManager;
+  }
+}
+
+String normalizeBranchKey(String? raw) {
+  return (raw ?? '')
+      .trim()
+      .toLowerCase()
+      .replaceAll(RegExp(r'\bbranch\b'), '')
+      .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
+      .replaceAll(RegExp(r'^_+|_+$'), '');
+}
+
 class _LoanPersistenceStore {
   static const String _dbName = 'AwashLoanFollowupDB';
-  static const String _storeName = 'loanSheets';
-  static const String _recordKey = 'latest_loan_sheet';
-  static const String _legacyLocalKey = 'awash_loan_followup_sheet_v1';
-  static String? _memoryFallback;
+  static const String _storeName = 'loanSheetsByBranch';
+  static final Map<String, String> _memoryFallbackByBranch = {};
+
+  static String _recordKeyForBranch(String branchKey) =>
+      'loan_sheet_${branchKey.isEmpty ? "default" : branchKey}';
+
+  static String _legacyKeyForBranch(String branchKey) =>
+      'awash_loan_followup_sheet_v2_${branchKey.isEmpty ? "default" : branchKey}';
 
   static Future<web.IDBDatabase?> _openDb() async {
     if (!kIsWeb) return null;
     final completer = Completer<web.IDBDatabase?>();
     try {
-      final request = web.window.indexedDB.open(_dbName, 1);
+      final request = web.window.indexedDB.open(_dbName, 2);
       request.onupgradeneeded = ((web.IDBVersionChangeEvent event) {
         final db = request.result as web.IDBDatabase;
         if (!db.objectStoreNames.contains(_storeName)) {
@@ -43,7 +86,11 @@ class _LoanPersistenceStore {
     return completer.future;
   }
 
-  static Future<String?> read() async {
+  static Future<String?> readForBranch(String branchKey) async {
+    final safeKey = branchKey.isEmpty ? 'default' : branchKey;
+    final recordKey = _recordKeyForBranch(safeKey);
+    final legacyKey = _legacyKeyForBranch(safeKey);
+
     if (kIsWeb) {
       final db = await _openDb();
       if (db != null) {
@@ -51,7 +98,7 @@ class _LoanPersistenceStore {
           final completer = Completer<String?>();
           final tx = db.transaction(_storeName.toJS, 'readonly');
           final store = tx.objectStore(_storeName);
-          final req = store.get(_recordKey.toJS);
+          final req = store.get(recordKey.toJS);
           req.onsuccess = ((web.Event event) {
             final res = req.result;
             if (res != null && res.isA<JSString>()) {
@@ -66,7 +113,7 @@ class _LoanPersistenceStore {
           final fromIdb = await completer.future;
           db.close();
           if (fromIdb != null && fromIdb.isNotEmpty) {
-            _memoryFallback = fromIdb;
+            _memoryFallbackByBranch[safeKey] = fromIdb;
             return fromIdb;
           }
         } catch (_) {
@@ -77,25 +124,29 @@ class _LoanPersistenceStore {
       }
 
       try {
-        final legacy = web.window.localStorage.getItem(_legacyLocalKey);
+        final legacy = web.window.localStorage.getItem(legacyKey);
         if (legacy != null && legacy.isNotEmpty) {
-          _memoryFallback = legacy;
-          await write(legacy);
+          _memoryFallbackByBranch[safeKey] = legacy;
+          await writeForBranch(safeKey, legacy);
           return legacy;
         }
       } catch (_) {}
     }
-    return _memoryFallback;
+    return _memoryFallbackByBranch[safeKey];
   }
 
-  static Future<bool> write(String? jsonString) async {
-    _memoryFallback = jsonString;
-    if (!kIsWeb) return true;
+  static Future<bool> writeForBranch(String branchKey, String? jsonString) async {
+    final safeKey = branchKey.isEmpty ? 'default' : branchKey;
+    final recordKey = _recordKeyForBranch(safeKey);
+    final legacyKey = _legacyKeyForBranch(safeKey);
 
     if (jsonString == null || jsonString.isEmpty) {
-      await clear();
+      await clearForBranch(safeKey);
       return true;
     }
+
+    _memoryFallbackByBranch[safeKey] = jsonString;
+    if (!kIsWeb) return true;
 
     bool saved = false;
     final db = await _openDb();
@@ -104,7 +155,7 @@ class _LoanPersistenceStore {
         final completer = Completer<bool>();
         final tx = db.transaction(_storeName.toJS, 'readwrite');
         final store = tx.objectStore(_storeName);
-        final req = store.put(jsonString.toJS, _recordKey.toJS);
+        final req = store.put(jsonString.toJS, recordKey.toJS);
         req.onsuccess = ((web.Event event) {
           completer.complete(true);
         }).toJS;
@@ -121,15 +172,19 @@ class _LoanPersistenceStore {
     }
 
     try {
-      web.window.localStorage.setItem(_legacyLocalKey, jsonString);
+      web.window.localStorage.setItem(legacyKey, jsonString);
       saved = true;
     } catch (_) {}
 
     return saved;
   }
 
-  static Future<void> clear() async {
-    _memoryFallback = null;
+  static Future<void> clearForBranch(String branchKey) async {
+    final safeKey = branchKey.isEmpty ? 'default' : branchKey;
+    final recordKey = _recordKeyForBranch(safeKey);
+    final legacyKey = _legacyKeyForBranch(safeKey);
+
+    _memoryFallbackByBranch.remove(safeKey);
     if (!kIsWeb) return;
 
     final db = await _openDb();
@@ -138,7 +193,7 @@ class _LoanPersistenceStore {
         final completer = Completer<void>();
         final tx = db.transaction(_storeName.toJS, 'readwrite');
         final store = tx.objectStore(_storeName);
-        final req = store.delete(_recordKey.toJS);
+        final req = store.delete(recordKey.toJS);
         req.onsuccess = ((web.Event event) {
           completer.complete();
         }).toJS;
@@ -155,7 +210,7 @@ class _LoanPersistenceStore {
     }
 
     try {
-      web.window.localStorage.removeItem(_legacyLocalKey);
+      web.window.localStorage.removeItem(legacyKey);
     } catch (_) {}
   }
 }
@@ -402,6 +457,8 @@ enum RepaymentFrequency {
 }
 
 class LoanFollowupRecord {
+  final String recordId;
+  final String branchName;
   final String accountNumber;
   final String borrowerName;
   final double loanAmount;
@@ -415,8 +472,13 @@ class LoanFollowupRecord {
 
   int paidTermsCount;
   bool noPaymentRecorded;
+  String? statusOverride;
+  String? updatedByRole;
+  DateTime? updatedAt;
 
   LoanFollowupRecord({
+    String? recordId,
+    required this.branchName,
     required String accountNumber,
     required this.borrowerName,
     required this.loanAmount,
@@ -429,7 +491,13 @@ class LoanFollowupRecord {
     required String contactText,
     this.paidTermsCount = 0,
     this.noPaymentRecorded = false,
-  })  : accountNumber = preserveLeadingZeros(accountNumber),
+    this.statusOverride,
+    this.updatedByRole,
+    this.updatedAt,
+  })  : recordId = (recordId != null && recordId.isNotEmpty)
+            ? recordId
+            : '${normalizeBranchKey(branchName)}_${preserveLeadingZeros(accountNumber)}_${borrowerName.trim().toLowerCase()}',
+        accountNumber = preserveLeadingZeros(accountNumber),
         endDate = _dateOnly(
           endDate ?? _addMonths(_dateOnly(startingDate), 12),
         ),
@@ -480,6 +548,8 @@ class LoanFollowupRecord {
   }
 
   Map<String, dynamic> toJson() => {
+        'recordId': recordId,
+        'branchName': branchName,
         'accountNumber': accountNumber,
         'borrowerName': borrowerName,
         'loanAmount': loanAmount,
@@ -492,9 +562,15 @@ class LoanFollowupRecord {
         'contactText': contactText,
         'paidTermsCount': paidTermsCount,
         'noPaymentRecorded': noPaymentRecorded,
+        'statusOverride': statusOverride,
+        'updatedByRole': updatedByRole,
+        'updatedAt': updatedAt?.toIso8601String(),
       };
 
-  factory LoanFollowupRecord.fromJson(Map<String, dynamic> map) {
+  factory LoanFollowupRecord.fromJson(
+    Map<String, dynamic> map, {
+    required String enforcedBranchName,
+  }) {
     final modeName = (map['repaymentMode'] ?? 'monthly').toString();
     final mode = RepaymentFrequency.values.firstWhere(
       (e) => e.name == modeName,
@@ -512,8 +588,11 @@ class LoanFollowupRecord {
     final rawInterest = formatInterestForDisplay(
       (map['interestText'] ?? map['interest'] ?? '').toString(),
     );
+    final overrideStr = (map['statusOverride'] ?? '').toString().trim();
 
     return LoanFollowupRecord(
+      recordId: map['recordId']?.toString(),
+      branchName: enforcedBranchName,
       accountNumber: preserveLeadingZeros(map['accountNumber']?.toString()),
       borrowerName: (map['borrowerName'] ?? '').toString(),
       loanAmount: (map['loanAmount'] as num?)?.toDouble() ?? 0.0,
@@ -530,6 +609,9 @@ class LoanFollowupRecord {
       paidTermsCount: (map['paidTermsCount'] as num?)?.toInt() ?? 0,
       noPaymentRecorded: map['noPaymentRecorded'] == true ||
           map['forceUnpaidActiveTerm'] == true,
+      statusOverride: overrideStr.isEmpty ? null : overrideStr,
+      updatedByRole: map['updatedByRole']?.toString(),
+      updatedAt: DateTime.tryParse((map['updatedAt'] ?? '').toString()),
     );
   }
 
@@ -613,7 +695,7 @@ class LoanFollowupRecord {
     return today.difference(due).inDays;
   }
 
-  String classificationStatus(DateTime referenceDate) {
+  String computedClassificationStatus(DateTime referenceDate) {
     final unpaid = unpaidDueDates(referenceDate);
     if (unpaid.isEmpty) return 'Normal';
     final deltaDays = daysDeltaFromDueDate(referenceDate);
@@ -623,7 +705,16 @@ class LoanFollowupRecord {
     return 'NPL';
   }
 
+  String classificationStatus(DateTime referenceDate) {
+    final ov = statusOverride?.trim();
+    if (ov != null && ov.isNotEmpty) return ov;
+    return computedClassificationStatus(referenceDate);
+  }
+
   bool isInArrears(DateTime referenceDate) {
+    final st = classificationStatus(referenceDate);
+    if (st == 'Normal') return false;
+    if (st == 'Pass' || st == 'SM' || st == 'NPL') return true;
     final unpaid = unpaidDueDates(referenceDate);
     if (unpaid.isEmpty) return false;
     return daysDeltaFromDueDate(referenceDate) > 0;
@@ -643,8 +734,11 @@ class LoanFollowupRecord {
     return false;
   }
 
-  void onTickPa(DateTime referenceDate) {
+  void onTickPa(DateTime referenceDate, {required String actorRoleLabel}) {
     noPaymentRecorded = false;
+    statusOverride = 'Normal';
+    updatedByRole = actorRoleLabel;
+    updatedAt = DateTime.now();
     final dueUpToToday = _allDueDatesUpTo(referenceDate).length;
     if (dueUpToToday > paidTermsCount) {
       paidTermsCount = dueUpToToday;
@@ -653,12 +747,41 @@ class LoanFollowupRecord {
     }
   }
 
-  void onTickNp(DateTime referenceDate) {
+  void onTickNp(DateTime referenceDate, {required String actorRoleLabel}) {
     final dueUpToToday = _allDueDatesUpTo(referenceDate).length;
     if (paidTermsCount > 0 && paidTermsCount >= dueUpToToday) {
       paidTermsCount--;
     }
     noPaymentRecorded = true;
+    statusOverride = null;
+    updatedByRole = actorRoleLabel;
+    updatedAt = DateTime.now();
+  }
+
+  void amendStatus({
+    required String newStatus,
+    required DateTime referenceDate,
+    required String actorRoleLabel,
+  }) {
+    final clean = newStatus.trim();
+    updatedByRole = actorRoleLabel;
+    updatedAt = DateTime.now();
+
+    if (clean == 'Auto') {
+      statusOverride = null;
+      return;
+    }
+
+    statusOverride = clean;
+    if (clean == 'Normal') {
+      noPaymentRecorded = false;
+      final dueUpToToday = _allDueDatesUpTo(referenceDate).length;
+      if (dueUpToToday > paidTermsCount) {
+        paidTermsCount = dueUpToToday;
+      }
+    } else {
+      noPaymentRecorded = true;
+    }
   }
 
   String overLeftDateColumnText(DateTime referenceDate) {
@@ -671,12 +794,33 @@ class LoanFollowupRecord {
   }
 }
 
+/// Optional live sync adapter so an RO's status amendment immediately broadcasts
+/// to the respective branch's manager (for example over WebSocket, Supabase Realtime,
+/// or a shared branch state bus) while filtering strictly to [branchKey].
+class BranchFollowupSyncBridge {
+  final Stream> Function(String branchKey)?
+      subscribeBranchUpdates;
+  final Future<void> Function(String branchKey, LoanFollowupRecord record)?
+      publishRecordUpdate;
+
+  const BranchFollowupSyncBridge({
+    this.subscribeBranchUpdates,
+    this.publishRecordUpdate,
+  });
+}
+
 class LoanFollowupScreen extends StatefulWidget {
   final String branchName;
+  final String? sessionBranchName;
+  final BranchStaffRole staffRole;
+  final BranchFollowupSyncBridge? syncBridge;
 
   const LoanFollowupScreen({
     super.key,
     this.branchName = 'Arsi Negele Branch',
+    this.sessionBranchName,
+    this.staffRole = BranchStaffRole.branchManager,
+    this.syncBridge,
   });
 
   @override
@@ -691,6 +835,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   static const Color _awashSurface = Color(0xFFF4F7FB);
 
   final List<LoanFollowupRecord> _records = [];
+  StreamSubscription>? _remoteSub;
 
   String _selectedFilter = 'All';
   String _searchText = '';
@@ -699,47 +844,165 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   bool _isLoadingFile = false;
   bool _isExportingPng = false;
   bool _isRestoring = true;
+  bool _crossBranchBlocked = false;
   String? _loadedFileName;
   String? _uploadError;
 
   final NumberFormat _moneyFormat = NumberFormat('#,##0.##');
   final DateFormat _dateFormat = DateFormat('dd/MM/yyyy');
 
+  String get _effectiveBranchName {
+    final sessionBranch = (widget.sessionBranchName ?? '').trim();
+    if (sessionBranch.isNotEmpty) return sessionBranch;
+    return widget.branchName.trim();
+  }
+
+  String get _effectiveBranchKey => normalizeBranchKey(_effectiveBranchName);
+
   @override
   void initState() {
     super.initState();
-    _restoreSavedDocument();
+    _enforceBranchScopeAndLoad();
+    _attachLiveBranchSync();
   }
 
-  Future<void> _restoreSavedDocument() async {
-    final raw = await _LoanPersistenceStore.read();
+  @override
+  void didUpdateWidget(covariant LoanFollowupScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldKey = normalizeBranchKey(
+      (oldWidget.sessionBranchName ?? '').trim().isNotEmpty
+          ? oldWidget.sessionBranchName
+          : oldWidget.branchName,
+    );
+    if (oldKey != _effectiveBranchKey || oldWidget.staffRole != widget.staffRole) {
+      _remoteSub?.cancel();
+      _enforceBranchScopeAndLoad();
+      _attachLiveBranchSync();
+    }
+  }
+
+  @override
+  void dispose() {
+    _remoteSub?.cancel();
+    super.dispose();
+  }
+
+  void _attachLiveBranchSync() {
+    final streamFn = widget.syncBridge?.subscribeBranchUpdates;
+    if (streamFn == null) return;
+
+    _remoteSub = streamFn(_effectiveBranchKey).listen((payload) {
+      if (!mounted) return;
+      final incomingBranchKey = normalizeBranchKey(
+        (payload['branchName'] ?? payload['branch_name'] ?? '').toString(),
+      );
+      if (incomingBranchKey != _effectiveBranchKey) return;
+
+      final recordMap = payload['record'] is Map
+          ? Map<String, dynamic>.from(payload['record'] as Map)
+          : payload;
+      final updated = LoanFollowupRecord.fromJson(
+        recordMap,
+        enforcedBranchName: _effectiveBranchName,
+      );
+
+      setState(() {
+        final idx = _records.indexWhere(
+          (r) =>
+              r.recordId == updated.recordId ||
+              (r.accountNumber.isNotEmpty &&
+                  r.accountNumber == updated.accountNumber),
+        );
+        if (idx >= 0) {
+          _records[idx] = updated;
+        } else {
+          _records.add(updated);
+        }
+      });
+      _persistCurrentDocument();
+    });
+  }
+
+  Future<void> _enforceBranchScopeAndLoad() async {
+    final requestedKey = normalizeBranchKey(widget.branchName);
+    final allowedKey = _effectiveBranchKey;
+
+    if (requestedKey.isNotEmpty &&
+        allowedKey.isNotEmpty &&
+        requestedKey != allowedKey) {
+      setState(() {
+        _crossBranchBlocked = true;
+        _records.clear();
+        _isRestoring = false;
+      });
+      return;
+    }
+
+    setState(() {
+      _crossBranchBlocked = false;
+      _isRestoring = true;
+    });
+
+    await _restoreSavedDocumentForBranch(allowedKey);
+  }
+
+  Future<void> _restoreSavedDocumentForBranch(String branchKey) async {
+    final raw = await _LoanPersistenceStore.readForBranch(branchKey);
     if (raw == null || raw.trim().isEmpty) {
-      if (mounted) setState(() => _isRestoring = false);
+      if (mounted) {
+        setState(() {
+          _records.clear();
+          _loadedFileName = null;
+          _isRestoring = false;
+        });
+      }
       return;
     }
     try {
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final savedBranchKey = normalizeBranchKey(
+        (decoded['branchKey'] ?? decoded['branchName'] ?? branchKey).toString(),
+      );
+      if (savedBranchKey.isNotEmpty && savedBranchKey != branchKey) {
+        if (mounted) {
+          setState(() {
+            _records.clear();
+            _loadedFileName = null;
+            _isRestoring = false;
+          });
+        }
+        return;
+      }
+
       final listRaw = decoded['records'];
       final restored = <LoanFollowupRecord>[];
       if (listRaw is List) {
         for (final item in listRaw) {
-          if (item is Map<String, dynamic>) {
-            restored.add(LoanFollowupRecord.fromJson(item));
-          } else if (item is Map) {
-            restored.add(
-              LoanFollowupRecord.fromJson(Map<String, dynamic>.from(item)),
-            );
+          final map = item is Map<String, dynamic>
+              ? item
+              : (item is Map ? Map<String, dynamic>.from(item) : null);
+          if (map == null) continue;
+          final itemBranchKey = normalizeBranchKey(
+            (map['branchName'] ?? _effectiveBranchName).toString(),
+          );
+          if (itemBranchKey.isNotEmpty && itemBranchKey != branchKey) {
+            continue;
           }
+          restored.add(
+            LoanFollowupRecord.fromJson(
+              map,
+              enforcedBranchName: _effectiveBranchName,
+            ),
+          );
         }
       }
       if (mounted) {
         setState(() {
-          if (restored.isNotEmpty) {
-            _records
-              ..clear()
-              ..addAll(restored);
-            _loadedFileName = decoded['fileName']?.toString();
-          }
+          _records
+            ..clear()
+            ..addAll(restored);
+          _loadedFileName =
+              restored.isEmpty ? null : decoded['fileName']?.toString();
           if (decoded['showCalculatedInterest'] is bool) {
             _showCalculatedInterest = decoded['showCalculatedInterest'] as bool;
           }
@@ -751,18 +1014,27 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     }
   }
 
-  Future<void> _persistCurrentDocument() async {
+  Future<void> _persistCurrentDocument({LoanFollowupRecord? changedRecord}) async {
+    final branchKey = _effectiveBranchKey;
     if (_records.isEmpty) {
-      await _LoanPersistenceStore.clear();
+      await _LoanPersistenceStore.clearForBranch(branchKey);
       return;
     }
     final payload = jsonEncode({
+      'branchKey': branchKey,
+      'branchName': _effectiveBranchName,
       'fileName': _loadedFileName ?? 'Uploaded Loan Sheet',
       'savedAt': DateTime.now().toIso8601String(),
       'showCalculatedInterest': _showCalculatedInterest,
       'records': _records.map((r) => r.toJson()).toList(),
     });
-    await _LoanPersistenceStore.write(payload);
+    await _LoanPersistenceStore.writeForBranch(branchKey, payload);
+
+    if (changedRecord != null && widget.syncBridge?.publishRecordUpdate != null) {
+      try {
+        await widget.syncBridge!.publishRecordUpdate!(branchKey, changedRecord);
+      } catch (_) {}
+    }
   }
 
   Future<void> _toggleCalculatedInterestView() async {
@@ -788,6 +1060,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            Text('Branch: ${rec.branchName}'),
             Text(
               'Account: ${rec.accountNumber.isEmpty ? "—" : rec.accountNumber}',
             ),
@@ -828,7 +1101,102 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     );
   }
 
+  Future<void> _openAmendStatusDialog(LoanFollowupRecord rec, DateTime now) async {
+    if (!widget.staffRole.canAmendStatus) return;
+
+    const choices = ['Auto', 'Normal', 'Pass', 'SM', 'NPL'];
+    String selected = rec.statusOverride ?? 'Auto';
+
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text(
+            'Amend Loan Follow-Up Status',
+            style: TextStyle(
+              color: _awashNavy,
+              fontWeight: FontWeight.w800,
+              fontSize: 15,
+            ),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${rec.borrowerName} · ${rec.branchName}',
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Calculated by schedule: ${rec.computedClassificationStatus(now)}',
+                style: TextStyle(fontSize: 11.5, color: Colors.grey.shade700),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: choices.map((opt) {
+                  final active = selected == opt;
+                  return ChoiceChip(
+                    label: Text(opt),
+                    selected: active,
+                    selectedColor: _awashOrange,
+                    labelStyle: TextStyle(
+                      color: active ? Colors.white : _awashNavyDark,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 12,
+                    ),
+                    onSelected: (_) => setDialogState(() => selected = opt),
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _awashNavy,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.of(ctx).pop(selected),
+              child: const Text('Save & Sync'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (chosen == null || !mounted) return;
+
+    setState(() {
+      rec.amendStatus(
+        newStatus: chosen,
+        referenceDate: now,
+        actorRoleLabel: widget.staffRole.label,
+      );
+    });
+    await _persistCurrentDocument(changedRecord: rec);
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: _awashNavy,
+        behavior: SnackBarBehavior.floating,
+        content: Text(
+          'Status updated to ${rec.classificationStatus(now)} for ${rec.borrowerName} (${_effectiveBranchName}).',
+          style: const TextStyle(color: Colors.white),
+        ),
+      ),
+    );
+  }
+
   Future<void> _deleteSavedDocument() async {
+    if (!widget.staffRole.canManageBranchSheet) return;
     setState(() {
       _records.clear();
       _loadedFileName = null;
@@ -836,11 +1204,11 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       _selectedFilter = 'All';
       _searchText = '';
     });
-    await _LoanPersistenceStore.clear();
+    await _LoanPersistenceStore.clearForBranch(_effectiveBranchKey);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Saved loan sheet deleted.'),
+      SnackBar(
+        content: Text('Saved loan sheet deleted for $_effectiveBranchName.'),
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -848,7 +1216,13 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
 
   List<LoanFollowupRecord> get _visibleRecords {
     final now = DateTime.now();
+    final allowedBranch = _effectiveBranchKey;
+
     return _records.where((rec) {
+      if (normalizeBranchKey(rec.branchName) != allowedBranch) {
+        return false;
+      }
+
       final status = rec.classificationStatus(now);
       if (_selectedFilter == 'Arrears') {
         if (!rec.isInArrears(now)) return false;
@@ -930,7 +1304,8 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     required String baseFileName,
   }) async {
     if (_isExportingPng) return;
-    if (_records.isEmpty) {
+    final rows = List<LoanFollowupRecord>.from(_visibleRecords);
+    if (rows.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Upload a loan sheet first before exporting PNG.'),
@@ -951,8 +1326,8 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
 
       final captureKey = GlobalKey();
       final now = DateTime.now();
-      final rows = List<LoanFollowupRecord>.from(_visibleRecords);
-      final safePixelRatio = isDashboard ? 2.0 : (rows.length > 40 ? 1.25 : 1.5);
+      final safePixelRatio =
+          isDashboard ? 2.0 : (rows.length > 40 ? 1.25 : 1.5);
 
       entry = OverlayEntry(
         builder: (_) => Positioned(
@@ -968,19 +1343,18 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                       height: 640,
                       child: _buildDashboardContent(
                         now: now,
-                        total: _records.length,
-                        normal: _records
+                        total: rows.length,
+                        normal: rows
                             .where((r) => r.classificationStatus(now) == 'Normal')
                             .length,
-                        arrears:
-                            _records.where((r) => r.isInArrears(now)).length,
-                        pass: _records
+                        arrears: rows.where((r) => r.isInArrears(now)).length,
+                        pass: rows
                             .where((r) => r.classificationStatus(now) == 'Pass')
                             .length,
-                        sm: _records
+                        sm: rows
                             .where((r) => r.classificationStatus(now) == 'SM')
                             .length,
-                        npl: _records
+                        npl: rows
                             .where((r) => r.classificationStatus(now) == 'NPL')
                             .length,
                       ),
@@ -1051,6 +1425,18 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   }
 
   Future<void> _handleUploadSheet() async {
+    if (!widget.staffRole.canManageBranchSheet) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Only the Branch Manager can upload or replace the branch loan sheet.',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
     setState(() {
       _uploadError = null;
       _isLoadingFile = true;
@@ -1387,6 +1773,14 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     return rows;
   }
 
+  static const _branchSynonyms = {
+    'branch name',
+    'branch',
+    'office',
+    'sub branch',
+    'subbranch',
+  };
+
   static const _accountNumberSynonyms = {
     'account number',
     'account no',
@@ -1555,6 +1949,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       int rowScore = 0;
       for (final cell in row) {
         final scores = [
+          _conceptMatchScore(cell, _branchSynonyms),
           _conceptMatchScore(cell, _accountNumberSynonyms),
           _conceptMatchScore(cell, _borrowerSynonyms),
           _conceptMatchScore(cell, _loanAmountSynonyms),
@@ -1608,6 +2003,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       return -1;
     }
 
+    final branchCol = pickExactOrNamedColumn(_branchSynonyms);
     final accountCol = pickExactOrNamedColumn(_accountNumberSynonyms);
     final borrowerCol = pickExactOrNamedColumn(_borrowerSynonyms);
     final loanAmtCol = pickExactOrNamedColumn(_loanAmountSynonyms);
@@ -1627,6 +2023,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
 
     return _HeaderMapping(
       headerRowIndex: bestRowIdx,
+      branchCol: branchCol,
       accountCol: accountCol,
       borrowerCol: borrowerCol,
       loanAmtCol: loanAmtCol,
@@ -1659,6 +2056,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
 
     final mapping = _detectHeaderAndMapping(rows);
     final int startRowIdx;
+    final int branchCol;
     final int accountCol;
     final int borrowerCol;
     final int loanAmtCol;
@@ -1672,6 +2070,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
 
     if (mapping != null) {
       startRowIdx = mapping.headerRowIndex + 1;
+      branchCol = mapping.branchCol;
       accountCol = mapping.accountCol;
       borrowerCol = mapping.borrowerCol;
       loanAmtCol = mapping.loanAmtCol;
@@ -1684,6 +2083,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       contactCol = mapping.contactCol;
     } else {
       startRowIdx = 0;
+      branchCol = -1;
       accountCol = 0;
       borrowerCol = 1;
       loanAmtCol = 2;
@@ -1697,6 +2097,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     }
 
     final today = DateTime.now();
+    final activeBranchKey = _effectiveBranchKey;
     final list = <LoanFollowupRecord>[];
 
     for (int r = startRowIdx; r < rows.length; r++) {
@@ -1704,6 +2105,13 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       if (_isSummaryOrTotalRow(row)) continue;
 
       String getCell(int idx) => (idx >= 0 && idx < row.length) ? row[idx] : '';
+
+      final rawRowBranch = getCell(branchCol).trim();
+      if (rawRowBranch.isNotEmpty &&
+          activeBranchKey.isNotEmpty &&
+          normalizeBranchKey(rawRowBranch) != activeBranchKey) {
+        continue;
+      }
 
       String borrower = getCell(borrowerCol).trim();
       if (borrower.isEmpty) {
@@ -1737,7 +2145,8 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       String rawInterestCell = getCell(interestCol).trim();
       if (formatInterestForDisplay(rawInterestCell) == '—') {
         for (int c = 0; c < row.length; c++) {
-          if (c == accountCol ||
+          if (c == branchCol ||
+              c == accountCol ||
               c == borrowerCol ||
               c == loanAmtCol ||
               c == startDateCol ||
@@ -1776,6 +2185,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
 
       list.add(
         LoanFollowupRecord(
+          branchName: _effectiveBranchName,
           accountNumber: accountNo,
           borrowerName: borrower,
           loanAmount: loanAmount,
@@ -1900,19 +2310,59 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_crossBranchBlocked) {
+      return Scaffold(
+        backgroundColor: _awashSurface,
+        appBar: AppBar(
+          backgroundColor: _awashNavy,
+          foregroundColor: Colors.white,
+          toolbarHeight: 46,
+          title: const Text(
+            'Access Restricted',
+            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+          ),
+        ),
+        body: Center(
+          child: Container(
+            margin: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.red.shade300),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.lock_rounded, color: Colors.red.shade700, size: 36),
+                const SizedBox(height: 8),
+                Text(
+                  'You are assigned to $_effectiveBranchName (${widget.staffRole.label}). You cannot view or check another branch\'s loan follow-up.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     final now = DateTime.now();
     final rows = _visibleRecords;
 
-    final normalCount = _records
-        .where((r) => r.classificationStatus(now) == 'Normal')
-        .length;
-    final arrearsCount = _records.where((r) => r.isInArrears(now)).length;
+    final normalCount =
+        rows.where((r) => r.classificationStatus(now) == 'Normal').length;
+    final arrearsCount = rows.where((r) => r.isInArrears(now)).length;
     final passCount =
-        _records.where((r) => r.classificationStatus(now) == 'Pass').length;
+        rows.where((r) => r.classificationStatus(now) == 'Pass').length;
     final smCount =
-        _records.where((r) => r.classificationStatus(now) == 'SM').length;
+        rows.where((r) => r.classificationStatus(now) == 'SM').length;
     final nplCount =
-        _records.where((r) => r.classificationStatus(now) == 'NPL').length;
+        rows.where((r) => r.classificationStatus(now) == 'NPL').length;
 
     return Scaffold(
       backgroundColor: _awashSurface,
@@ -1929,11 +2379,11 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
             const SizedBox(width: 8),
             Flexible(
               child: Text(
-                widget.branchName,
+                '$_effectiveBranchName · ${widget.staffRole.label}',
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   color: Color(0xFFFFB86C),
-                  fontSize: 12,
+                  fontSize: 11.5,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -1941,33 +2391,35 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           ],
         ),
         actions: [
-          TextButton.icon(
-            onPressed: _isLoadingFile ? null : _handleUploadSheet,
-            icon: const Icon(
-              Icons.upload_file_rounded,
-              color: Color(0xFFFFB86C),
-              size: 16,
-            ),
-            label: const Text(
-              'Upload',
-              style: TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.w700,
-                fontSize: 12,
-              ),
-            ),
-          ),
-          if (_records.isNotEmpty)
-            IconButton(
-              tooltip: 'Delete Saved Sheet',
-              visualDensity: VisualDensity.compact,
-              onPressed: _deleteSavedDocument,
+          if (widget.staffRole.canManageBranchSheet) ...[
+            TextButton.icon(
+              onPressed: _isLoadingFile ? null : _handleUploadSheet,
               icon: const Icon(
-                Icons.delete_outline_rounded,
-                color: Colors.white,
-                size: 18,
+                Icons.upload_file_rounded,
+                color: Color(0xFFFFB86C),
+                size: 16,
+              ),
+              label: const Text(
+                'Upload',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12,
+                ),
               ),
             ),
+            if (_records.isNotEmpty)
+              IconButton(
+                tooltip: 'Delete Saved Branch Sheet',
+                visualDensity: VisualDensity.compact,
+                onPressed: _deleteSavedDocument,
+                icon: const Icon(
+                  Icons.delete_outline_rounded,
+                  color: Colors.white,
+                  size: 18,
+                ),
+              ),
+          ],
         ],
       ),
       body: SizedBox.expand(
@@ -1986,7 +2438,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                 Expanded(
                   child: _buildDashboardContent(
                     now: now,
-                    total: _records.length,
+                    total: rows.length,
                     normal: normalCount,
                     arrears: arrearsCount,
                     pass: passCount,
@@ -1996,7 +2448,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                 )
               else ...[
                 _buildSummaryChips(
-                  total: _records.length,
+                  total: rows.length,
                   normal: normalCount,
                   arrears: arrearsCount,
                   pass: passCount,
@@ -2068,8 +2520,8 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                   : () => _exportFullOffscreenPng(
                         isDashboard: _showDashboardView,
                         baseFileName: _showDashboardView
-                            ? 'Awash_${widget.branchName.replaceAll(' ', '_')}_Dashboard'
-                            : 'Awash_${widget.branchName.replaceAll(' ', '_')}_FullTable',
+                            ? 'Awash_${_effectiveBranchName.replaceAll(' ', '_')}_Dashboard'
+                            : 'Awash_${_effectiveBranchName.replaceAll(' ', '_')}_FullTable',
                       ),
             ),
           ],
@@ -2187,13 +2639,14 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     required int sm,
     required int npl,
   }) {
+    final branchRows = _visibleRecords;
     final totalPrincipal =
-        _records.fold<double>(0, (sum, r) => sum + r.loanAmount);
+        branchRows.fold<double>(0, (sum, r) => sum + r.loanAmount);
     final totalOutstanding =
-        _records.fold<double>(0, (sum, r) => sum + r.outstandingBalance);
+        branchRows.fold<double>(0, (sum, r) => sum + r.outstandingBalance);
     final totalArrears =
-        _records.fold<double>(0, (sum, r) => sum + r.arrearsAmount);
-    final totalAccruedInterest = _records.fold<double>(
+        branchRows.fold<double>(0, (sum, r) => sum + r.arrearsAmount);
+    final totalAccruedInterest = branchRows.fold<double>(
       0,
       (sum, r) => sum + r.calculatedInterestOnOutstanding(now),
     );
@@ -2237,7 +2690,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                         ),
                       ),
                       Text(
-                        '${widget.branchName} · ${_dateFormat.format(now)}',
+                        '$_effectiveBranchName · ${_dateFormat.format(now)}',
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 13,
@@ -2596,7 +3049,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         children: [
           Expanded(
             child: Text(
-              '$_loadedFileName (${_records.length} loans · Pa = Paid · Np = Not Paid)',
+              '$_effectiveBranchName · $_loadedFileName (${_visibleRecords.length} loans · Pa = Paid · Np = Not Paid)',
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 color: _awashNavyDark,
@@ -2605,26 +3058,28 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
               ),
             ),
           ),
-          InkWell(
-            onTap: _deleteSavedDocument,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-              child: Text(
-                'Delete',
-                style: TextStyle(
-                  color: Colors.red.shade700,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 10.5,
+          if (widget.staffRole.canManageBranchSheet)
+            InkWell(
+              onTap: _deleteSavedDocument,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                child: Text(
+                  'Delete',
+                  style: TextStyle(
+                    color: Colors.red.shade700,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 10.5,
+                  ),
                 ),
               ),
             ),
-          ),
         ],
       ),
     );
   }
 
   Widget _buildEmptyCard() {
+    final canUpload = widget.staffRole.canManageBranchSheet;
     return Center(
       child: Container(
         padding: const EdgeInsets.all(18),
@@ -2642,23 +3097,27 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
               color: _awashNavy,
             ),
             const SizedBox(height: 8),
-            const Text(
-              'No loan records loaded. Tap "Upload" to import your Excel or CSV file.',
+            Text(
+              canUpload
+                  ? 'No loan records loaded for $_effectiveBranchName. Tap "Upload" to import your branch Excel or CSV file.'
+                  : 'No loan records have been uploaded yet for $_effectiveBranchName.',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
+              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
             ),
-            const SizedBox(height: 10),
-            ElevatedButton.icon(
-              onPressed: _isLoadingFile ? null : _handleUploadSheet,
-              icon: const Icon(Icons.upload_file_rounded, size: 16),
-              label: Text(
-                _isLoadingFile ? 'Uploading...' : 'Upload Excel / CSV',
+            if (canUpload) ...[
+              const SizedBox(height: 10),
+              ElevatedButton.icon(
+                onPressed: _isLoadingFile ? null : _handleUploadSheet,
+                icon: const Icon(Icons.upload_file_rounded, size: 16),
+                label: Text(
+                  _isLoadingFile ? 'Uploading...' : 'Upload Excel / CSV',
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _awashOrange,
+                  foregroundColor: Colors.white,
+                ),
               ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: _awashOrange,
-                foregroundColor: Colors.white,
-              ),
-            ),
+            ],
           ],
         ),
       ),
@@ -2669,6 +3128,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     required List<LoanFollowupRecord> rows,
     required DateTime now,
   }) {
+    final canAmend = widget.staffRole.canAmendStatus;
     final columns = <DataColumn>[
       const DataColumn(label: Text('Account Number')),
       const DataColumn(label: Text('Borrower Name')),
@@ -2712,7 +3172,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                   ),
                 ),
                 Text(
-                  '${widget.branchName} — Loan Followup (${rows.length} records · ${_dateFormat.format(now)})',
+                  '$_effectiveBranchName — Loan Followup (${rows.length} records · ${_dateFormat.format(now)})',
                   style: const TextStyle(
                     color: Colors.white,
                     fontWeight: FontWeight.w700,
@@ -2818,46 +3278,87 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: color.withAlpha(22),
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(color: color.withAlpha(110)),
-                          ),
-                          child: Text(
-                            arrears ? '$status · Arrears' : status,
-                            style: TextStyle(
-                              color: color,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 11.5,
+                        InkWell(
+                          onTap: canAmend
+                              ? () => _openAmendStatusDialog(rec, now)
+                              : null,
+                          borderRadius: BorderRadius.circular(6),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: color.withAlpha(22),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(color: color.withAlpha(110)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  arrears ? '$status · Arrears' : status,
+                                  style: TextStyle(
+                                    color: color,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 11.5,
+                                  ),
+                                ),
+                                if (canAmend) ...[
+                                  const SizedBox(width: 3),
+                                  Icon(
+                                    Icons.edit_rounded,
+                                    size: 11,
+                                    color: color,
+                                  ),
+                                ],
+                              ],
                             ),
                           ),
                         ),
                         const SizedBox(width: 6),
                         _tickBox(
                           label: 'Pa',
-                          tooltip: 'Term payment paid',
+                          tooltip: canAmend
+                              ? 'Term payment paid'
+                              : 'Read-only view',
                           isTicked: pa,
                           color: Colors.green.shade700,
-                          onTap: () async {
-                            setState(() => rec.onTickPa(now));
-                            await _persistCurrentDocument();
-                          },
+                          onTap: canAmend
+                              ? () async {
+                                  setState(
+                                    () => rec.onTickPa(
+                                      now,
+                                      actorRoleLabel: widget.staffRole.label,
+                                    ),
+                                  );
+                                  await _persistCurrentDocument(
+                                    changedRecord: rec,
+                                  );
+                                }
+                              : null,
                         ),
                         const SizedBox(width: 4),
                         _tickBox(
                           label: 'Np',
-                          tooltip: 'No term payment paid / unpaid',
+                          tooltip: canAmend
+                              ? 'No term payment paid / unpaid'
+                              : 'Read-only view',
                           isTicked: np,
                           color: Colors.red.shade700,
-                          onTap: () async {
-                            setState(() => rec.onTickNp(now));
-                            await _persistCurrentDocument();
-                          },
+                          onTap: canAmend
+                              ? () async {
+                                  setState(
+                                    () => rec.onTickNp(
+                                      now,
+                                      actorRoleLabel: widget.staffRole.label,
+                                    ),
+                                  );
+                                  await _persistCurrentDocument(
+                                    changedRecord: rec,
+                                  );
+                                }
+                              : null,
                         ),
                       ],
                     ),
@@ -2929,7 +3430,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     required String tooltip,
     required bool isTicked,
     required Color color,
-    required VoidCallback onTap,
+    required VoidCallback? onTap,
   }) {
     return Tooltip(
       message: tooltip,
@@ -2975,6 +3476,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
 
 class _HeaderMapping {
   final int headerRowIndex;
+  final int branchCol;
   final int accountCol;
   final int borrowerCol;
   final int loanAmtCol;
@@ -2988,6 +3490,7 @@ class _HeaderMapping {
 
   const _HeaderMapping({
     required this.headerRowIndex,
+    required this.branchCol,
     required this.accountCol,
     required this.borrowerCol,
     required this.loanAmtCol,
