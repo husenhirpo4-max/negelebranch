@@ -161,7 +161,7 @@ class _LoanPersistenceStore {
 }
 
 /// Preserves exact string formatting from the uploaded document, including
-/// leading zeros (e.g., "0100123456" or "0911223344").
+/// leading zeros (e.g., "011770113021600" or "0911223344").
 String preserveLeadingZeros(String? raw) {
   if (raw == null) return '';
   final trimmed = raw.trim();
@@ -180,11 +180,11 @@ String preserveLeadingZeros(String? raw) {
 /// or returns null if the value is not a standard 9-digit ET mobile.
 String? normalizeEthiopianMobile(String? raw) {
   if (raw == null) return null;
-  final trimmed = raw.trim();
-  if (trimmed.isEmpty) return null;
-  if (RegExp(r'[A-Za-z]').hasMatch(trimmed)) return null;
+  final preserved = preserveLeadingZeros(raw);
+  if (preserved.isEmpty) return null;
+  if (RegExp(r'[A-Za-z]').hasMatch(preserved)) return null;
 
-  String digits = trimmed.replaceAll(RegExp(r'[^0-9]'), '');
+  String digits = preserved.replaceAll(RegExp(r'[^0-9]'), '');
   if (digits.isEmpty) return null;
 
   if (digits.startsWith('00251') && digits.length == 14) {
@@ -202,7 +202,7 @@ String? normalizeEthiopianMobile(String? raw) {
 }
 
 /// Returns a display-safe contact string: normalized +251 mobile if matched,
-/// otherwise the original trimmed/leading-zero-preserved string.
+/// otherwise the original leading-zero-preserved string.
 String formatContactForDisplay(String? raw) {
   final preserved = preserveLeadingZeros(raw);
   if (preserved.isEmpty) return '';
@@ -210,11 +210,10 @@ String formatContactForDisplay(String? raw) {
 }
 
 bool _looksLikePhoneNumber(String raw) {
-  final s = raw.trim();
+  final s = preserveLeadingZeros(raw);
   if (s.isEmpty || RegExp(r'[A-Za-z]').hasMatch(s)) return false;
   if (normalizeEthiopianMobile(s) != null) return true;
   final digitsOnly = s.replaceAll(RegExp(r'[^0-9]'), '');
-  // Avoid matching dates like 20250127 or tiny serial numbers
   if (digitsOnly.length >= 7 && digitsOnly.length <= 15) {
     final hasPhonePunctuation = s.startsWith('+') ||
         s.startsWith('0') ||
@@ -230,7 +229,7 @@ bool _looksLikePhoneNumber(String raw) {
   return false;
 }
 
-/// Parses an annual interest rate from strings like "14%", "14.5", or "0.14".
+/// Parses an annual interest rate from strings like "14%", "20.75", "8", or "0.14".
 /// Returns annual rate as a decimal fraction (e.g., 14% -> 0.14).
 double? parseAnnualInterestRateFraction(String? raw) {
   if (raw == null) return null;
@@ -463,7 +462,7 @@ class LoanFollowupRecord {
   String interestCalculationSummary(DateTime referenceDate) {
     final rate = annualRateFraction;
     if (rate == null || rate <= 0) {
-      return 'No rate found in Interest column';
+      return 'No numeric interest rate in Interest column';
     }
     final pct =
         (rate * 100).toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
@@ -670,21 +669,16 @@ class LoanFollowupRecord {
     noPaymentRecorded = true;
   }
 
+  /// Shows only the number of days (no year):
+  /// - Passed / overdue schedule date -> red text ("X days over")
+  /// - Upcoming / in-front schedule date -> green text ("X days left")
   String overLeftDateColumnText(DateTime referenceDate) {
-    final due = activeDueDate(referenceDate);
-    final formattedDue = DateFormat('dd/MM/yyyy').format(due);
     final delta = daysDeltaFromDueDate(referenceDate);
-    final unpaidCount = unpaidDueDates(referenceDate).length;
-    final termSuffix = unpaidCount > 1 ? ' · $unpaidCount terms due' : '';
-
-    if (delta < 0) {
-      final left = delta.abs();
-      return '$formattedDue ($left ${left == 1 ? 'day' : 'days'} left)';
+    if (delta > 0) {
+      return '$delta ${delta == 1 ? 'day' : 'days'} over';
     }
-    if (delta == 0) {
-      return '$formattedDue (Due today / 0 days over$termSuffix)';
-    }
-    return '$formattedDue ($delta ${delta == 1 ? 'day' : 'days'} over$termSuffix)';
+    final left = delta.abs();
+    return '$left ${left == 1 ? 'day' : 'days'} left';
   }
 }
 
@@ -815,7 +809,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
               'Outstanding Balance: ${_moneyFormat.format(rec.outstandingBalance)}',
             ),
             Text(
-              'Sheet Interest Rate: ${rec.interestText.isEmpty ? "—" : rec.interestText}',
+              'Sheet Interest: ${rec.interestText.isEmpty ? "—" : rec.interestText}',
             ),
             const Divider(height: 16),
             Text(
@@ -1866,6 +1860,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     return double.tryParse(cleaned) ?? 0.0;
   }
 
+  /// Parses dd/MM/yyyy first (and common variants + Excel serial numbers).
   DateTime? _parseFlexibleDate(String raw) {
     final s = raw.trim();
     if (s.isEmpty) return null;
@@ -1877,26 +1872,23 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       return DateTime(dt.year, dt.month, dt.day);
     }
 
-    final iso = DateTime.tryParse(s);
-    if (iso != null) return DateTime(iso.year, iso.month, iso.day);
-
     final patterns = [
       'dd/MM/yyyy',
       'd/M/yyyy',
       'd/MM/yyyy',
       'dd/M/yyyy',
+      'dd-MM-yyyy',
+      'd-M-yyyy',
+      'dd.MM.yyyy',
+      'd.M.yyyy',
+      'yyyy-MM-dd',
+      'yyyy/MM/dd',
       'MM/dd/yyyy',
       'M/d/yyyy',
       'M/dd/yyyy',
       'MM/d/yyyy',
-      'yyyy-MM-dd',
-      'yyyy/MM/dd',
-      'dd-MM-yyyy',
-      'd-M-yyyy',
       'MM-dd-yyyy',
       'M-d-yyyy',
-      'dd.MM.yyyy',
-      'd.M.yyyy',
       'dd-MMM-yyyy',
       'd-MMM-yyyy',
       'MMM dd, yyyy',
@@ -1910,6 +1902,9 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         return DateTime(d.year, d.month, d.day);
       } catch (_) {}
     }
+
+    final iso = DateTime.tryParse(s);
+    if (iso != null) return DateTime(iso.year, iso.month, iso.day);
     return null;
   }
 
@@ -2721,7 +2716,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                       final color = _badgeColor(status);
                       final pa = rec.paTicked(now);
                       final np = rec.npTicked(now);
-                      final deltaDays = rec.daysDeltaFromDueDate(now);
+                      final isOverdue = rec.daysDeltaFromDueDate(now) > 0;
                       final displayContact =
                           formatContactForDisplay(rec.contactText);
                       final calcInterest =
@@ -2794,8 +2789,8 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                           Text(
                             rec.overLeftDateColumnText(now),
                             style: TextStyle(
-                              fontWeight: FontWeight.w600,
-                              color: deltaDays > 0
+                              fontWeight: FontWeight.w700,
+                              color: isOverdue
                                   ? Colors.red.shade700
                                   : Colors.green.shade800,
                             ),
