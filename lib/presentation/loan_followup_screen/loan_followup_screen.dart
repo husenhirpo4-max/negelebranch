@@ -230,7 +230,6 @@ bool _looksLikePhoneNumber(String raw) {
 }
 
 /// Parses an annual interest rate from strings like "14%", "20.75", "8", or "0.14".
-/// Returns annual rate as a decimal fraction (e.g., 14% -> 0.14).
 double? parseAnnualInterestRateFraction(String? raw) {
   if (raw == null) return null;
   final s = raw.trim();
@@ -708,7 +707,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   String _selectedFilter = 'All';
   String _searchText = '';
   bool _showDashboardView = false;
-  bool _showCalculatedInterest = true;
+  bool _showCalculatedInterest = false;
   bool _isLoadingFile = false;
   bool _isExportingPng = false;
   bool _isRestoring = true;
@@ -1944,101 +1943,79 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       appBar: AppBar(
         backgroundColor: _awashNavy,
         foregroundColor: Colors.white,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        toolbarHeight: 48,
+        title: Row(
           children: [
             const Text(
               'Loan Followup',
-              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
             ),
-            Text(
-              widget.branchName,
-              style: const TextStyle(
-                color: Color(0xFFFFB86C),
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                widget.branchName,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Color(0xFFFFB86C),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ],
         ),
         actions: [
-          IconButton(
-            tooltip: _showDashboardView ? 'Table View' : 'Branch Dashboard',
-            onPressed: () =>
-                setState(() => _showDashboardView = !_showDashboardView),
-            icon: Icon(
-              _showDashboardView
-                  ? Icons.table_chart_rounded
-                  : Icons.dashboard_rounded,
-              color: Colors.white,
-            ),
-          ),
-          IconButton(
-            tooltip: _showDashboardView
-                ? 'Save Dashboard PNG'
-                : 'Save Full Table PNG',
-            onPressed: _isExportingPng
-                ? null
-                : () => _captureWidgetAsPng(
-                      _showDashboardView
-                          ? _dashboardCaptureKey
-                          : _fullTableCaptureKey,
-                      baseFileName: _showDashboardView
-                          ? 'Awash_${widget.branchName.replaceAll(' ', '_')}_Dashboard'
-                          : 'Awash_${widget.branchName.replaceAll(' ', '_')}_LoanFollowup_Full',
-                    ),
-            icon: const Icon(
-              Icons.photo_camera_back_rounded,
-              color: Colors.white,
-            ),
-          ),
           TextButton.icon(
             onPressed: _isLoadingFile ? null : _handleUploadSheet,
             icon: const Icon(
               Icons.upload_file_rounded,
               color: Color(0xFFFFB86C),
-              size: 18,
+              size: 16,
             ),
             label: const Text(
-              'Upload Sheet',
+              'Upload',
               style: TextStyle(
                 color: Colors.white,
                 fontWeight: FontWeight.w700,
+                fontSize: 12,
               ),
             ),
           ),
           if (_records.isNotEmpty)
             IconButton(
               tooltip: 'Delete Saved Sheet',
+              visualDensity: VisualDensity.compact,
               onPressed: _deleteSavedDocument,
-              icon: const Icon(Icons.delete_outline_rounded, color: Colors.white),
+              icon: const Icon(
+                Icons.delete_outline_rounded,
+                color: Colors.white,
+                size: 18,
+              ),
             ),
         ],
       ),
       body: SizedBox.expand(
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _buildModeAndPngBar(),
-              const SizedBox(height: 8),
+              _buildCompactTopRow(),
               if (_loadedFileName != null || _uploadError != null) ...[
+                const SizedBox(height: 5),
                 _buildStatusBanner(),
-                const SizedBox(height: 8),
               ],
+              const SizedBox(height: 5),
               if (_showDashboardView)
                 Expanded(
-                  child: SingleChildScrollView(
-                    child: _buildAwashBranchDashboard(
-                      now: now,
-                      total: _records.length,
-                      normal: normalCount,
-                      arrears: arrearsCount,
-                      pass: passCount,
-                      sm: smCount,
-                      npl: nplCount,
-                    ),
+                  child: _buildAwashBranchDashboard(
+                    now: now,
+                    total: _records.length,
+                    normal: normalCount,
+                    arrears: arrearsCount,
+                    pass: passCount,
+                    sm: smCount,
+                    npl: nplCount,
                   ),
                 )
               else ...[
@@ -2050,9 +2027,9 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                   sm: smCount,
                   npl: nplCount,
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 6),
                 _buildSearchAndFilter(),
-                const SizedBox(height: 10),
+                const SizedBox(height: 6),
                 Expanded(
                   child: _isRestoring
                       ? const Center(child: CircularProgressIndicator())
@@ -2068,100 +2045,168 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     );
   }
 
-  Widget _buildModeAndPngBar() {
+  /// Single-row compact control strip pulled tight to the top edge:
+  /// [Loan Followup Table] [Branch Dashboard] [Calc. Interest: OFF/ON] [Save Full/Dashboard PNG]
+  Widget _buildCompactTopRow() {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(color: _awashNavy.withAlpha(35)),
       ),
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              ChoiceChip(
-                label: const Text('Loan Followup Table'),
-                selected: !_showDashboardView,
-                selectedColor: _awashNavy,
-                labelStyle: TextStyle(
-                  color: !_showDashboardView ? Colors.white : _awashNavy,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 12,
-                ),
-                onSelected: (_) => setState(() => _showDashboardView = false),
-              ),
-              ChoiceChip(
-                label: const Text('Branch Dashboard'),
-                selected: _showDashboardView,
-                selectedColor: _awashOrange,
-                labelStyle: TextStyle(
-                  color: _showDashboardView ? Colors.white : _awashNavy,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 12,
-                ),
-                onSelected: (_) => setState(() => _showDashboardView = true),
-              ),
-              FilterChip(
-                label: Text(
-                  _showCalculatedInterest
-                      ? 'Calc. Interest: ON'
-                      : 'Calc. Interest: OFF',
-                ),
-                selected: _showCalculatedInterest,
-                selectedColor: _awashNavy.withAlpha(24),
-                checkmarkColor: _awashNavy,
-                labelStyle: const TextStyle(
-                  color: _awashNavy,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 12,
-                ),
-                onSelected: (_) => _toggleCalculatedInterestView(),
-              ),
-            ],
-          ),
-          ElevatedButton.icon(
-            onPressed: _isExportingPng
-                ? null
-                : () => _captureWidgetAsPng(
-                      _showDashboardView
-                          ? _dashboardCaptureKey
-                          : _fullTableCaptureKey,
-                      baseFileName: _showDashboardView
-                          ? 'Awash_${widget.branchName.replaceAll(' ', '_')}_Dashboard'
-                          : 'Awash_${widget.branchName.replaceAll(' ', '_')}_FullTable',
-                    ),
-            icon: const Icon(Icons.download_for_offline_rounded, size: 18),
-            label: Text(
-              _isExportingPng
-                  ? 'Rendering PNG...'
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _miniTabButton(
+              label: 'Loan Followup Table',
+              selected: !_showDashboardView,
+              activeColor: _awashNavy,
+              onTap: () => setState(() => _showDashboardView = false),
+            ),
+            const SizedBox(width: 4),
+            _miniTabButton(
+              label: 'Branch Dashboard',
+              selected: _showDashboardView,
+              activeColor: _awashOrange,
+              onTap: () => setState(() => _showDashboardView = true),
+            ),
+            const SizedBox(width: 4),
+            _miniToggleButton(
+              label: _showCalculatedInterest
+                  ? 'Calc. Interest: ON'
+                  : 'Calc. Interest: OFF',
+              active: _showCalculatedInterest,
+              onTap: _toggleCalculatedInterestView,
+            ),
+            const SizedBox(width: 4),
+            _miniPngButton(
+              label: _isExportingPng
+                  ? 'Saving...'
                   : _showDashboardView
                       ? 'Save Dashboard PNG'
                       : 'Save Full Table PNG',
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+              onPressed: _isExportingPng
+                  ? null
+                  : () => _captureWidgetAsPng(
+                        _showDashboardView
+                            ? _dashboardCaptureKey
+                            : _fullTableCaptureKey,
+                        baseFileName: _showDashboardView
+                            ? 'Awash_${widget.branchName.replaceAll(' ', '_')}_Dashboard'
+                            : 'Awash_${widget.branchName.replaceAll(' ', '_')}_FullTable',
+                      ),
             ),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: _awashOrange,
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
-              ),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
+  Widget _miniTabButton({
+    required String label,
+    required bool selected,
+    required Color activeColor,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(7),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected ? activeColor : _awashSurface,
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(
+            color: selected ? activeColor : _awashNavy.withAlpha(30),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (selected) ...[
+              const Icon(Icons.check, size: 12, color: Colors.white),
+              const SizedBox(width: 3),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                color: selected ? Colors.white : _awashNavy,
+                fontWeight: FontWeight.w700,
+                fontSize: 11,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _miniToggleButton({
+    required String label,
+    required bool active,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(7),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        decoration: BoxDecoration(
+          color: active ? _awashNavy.withAlpha(22) : _awashSurface,
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(
+            color: active ? _awashNavy : _awashNavy.withAlpha(35),
+          ),
+        ),
+        child: Text(
+          label,
+          style: const TextStyle(
+            color: _awashNavy,
+            fontWeight: FontWeight.w700,
+            fontSize: 11,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _miniPngButton({
+    required String label,
+    required VoidCallback? onPressed,
+  }) {
+    return InkWell(
+      onTap: onPressed,
+      borderRadius: BorderRadius.circular(7),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        decoration: BoxDecoration(
+          color: _awashOrange,
+          borderRadius: BorderRadius.circular(7),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.download_rounded, size: 13, color: Colors.white),
+            const SizedBox(width: 3),
+            Text(
+              label,
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+                fontSize: 11,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Single-screen Branch Dashboard with no scrolling needed.
   Widget _buildAwashBranchDashboard({
     required DateTime now,
     required int total,
@@ -2185,26 +2230,27 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     return RepaintBoundary(
       key: _dashboardCaptureKey,
       child: Container(
-        padding: const EdgeInsets.all(18),
+        padding: const EdgeInsets.all(10),
         decoration: BoxDecoration(
           color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: _awashNavy.withAlpha(45), width: 1.5),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: _awashNavy.withAlpha(45), width: 1.2),
         ),
         child: Column(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Container(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
                 gradient: const LinearGradient(
                   colors: [_awashNavyDark, _awashNavy],
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                 ),
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(9),
                 border: Border(
-                  bottom: BorderSide(color: _awashOrange, width: 4),
+                  bottom: BorderSide(color: _awashOrange, width: 3),
                 ),
               ),
               child: Row(
@@ -2215,30 +2261,20 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text(
-                          'AWASH BANK',
+                          'AWASH BANK · BRANCH PORTFOLIO DASHBOARD',
                           style: TextStyle(
                             color: _awashOrange,
-                            fontSize: 12,
+                            fontSize: 10,
                             fontWeight: FontWeight.w800,
-                            letterSpacing: 1.4,
+                            letterSpacing: 1.1,
                           ),
                         ),
-                        const SizedBox(height: 4),
                         Text(
-                          widget.branchName,
+                          '${widget.branchName} · ${_dateFormat.format(now)}',
                           style: const TextStyle(
                             color: Colors.white,
-                            fontSize: 20,
+                            fontSize: 14,
                             fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'Loan Followup Portfolio · ${_dateFormat.format(now)}',
-                          style: const TextStyle(
-                            color: Color(0xFFD6E2F0),
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ],
@@ -2246,12 +2282,12 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                   ),
                   Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
+                      horizontal: 9,
+                      vertical: 4,
                     ),
                     decoration: BoxDecoration(
-                      color: _awashOrange.withAlpha(35),
-                      borderRadius: BorderRadius.circular(8),
+                      color: _awashOrange.withAlpha(40),
+                      borderRadius: BorderRadius.circular(6),
                       border: Border.all(color: _awashOrange),
                     ),
                     child: Text(
@@ -2259,78 +2295,110 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                       style: const TextStyle(
                         color: Colors.white,
                         fontWeight: FontWeight.w800,
-                        fontSize: 14,
+                        fontSize: 12,
                       ),
                     ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 16),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                _metricCard(
-                  title: 'Total Loan Amount',
-                  value: _moneyFormat.format(totalPrincipal),
-                  accent: _awashNavy,
-                ),
-                _metricCard(
-                  title: 'Total Outstanding Balance',
-                  value: _moneyFormat.format(totalOutstanding),
-                  accent: _awashOrange,
-                ),
-                _metricCard(
-                  title: 'System Calc. Interest on Outst.',
-                  value: _moneyFormat.format(totalAccruedInterest),
-                  accent: _awashNavyDark,
-                ),
-                _metricCard(
-                  title: 'Total Arrears / Repayment',
-                  value: _moneyFormat.format(totalArrears),
-                  accent: Colors.red.shade700,
-                ),
-                _metricCard(
-                  title: 'Normal / Arrears Count',
-                  value: '$normal Normal · $arrears Arrears',
-                  accent: Colors.green.shade700,
-                ),
-              ],
+            const SizedBox(height: 6),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final cols = constraints.maxWidth >= 600 ? 3 : 2;
+                const spacing = 6.0;
+                final cardWidth =
+                    (constraints.maxWidth - (cols - 1) * spacing) / cols;
+                return Wrap(
+                  spacing: spacing,
+                  runSpacing: spacing,
+                  children: [
+                    _metricCard(
+                      width: cardWidth,
+                      title: 'Total Loan Amount',
+                      value: _moneyFormat.format(totalPrincipal),
+                      accent: _awashNavy,
+                    ),
+                    _metricCard(
+                      width: cardWidth,
+                      title: 'Total Outstanding Balance',
+                      value: _moneyFormat.format(totalOutstanding),
+                      accent: _awashOrange,
+                    ),
+                    _metricCard(
+                      width: cardWidth,
+                      title: 'System Calc. Interest',
+                      value: _moneyFormat.format(totalAccruedInterest),
+                      accent: _awashNavyDark,
+                    ),
+                    _metricCard(
+                      width: cardWidth,
+                      title: 'Total Arrears Amount',
+                      value: _moneyFormat.format(totalArrears),
+                      accent: Colors.red.shade700,
+                    ),
+                    _metricCard(
+                      width: cardWidth,
+                      title: 'Normal / Arrears',
+                      value: '$normal Normal · $arrears Arrears',
+                      accent: Colors.green.shade700,
+                    ),
+                    _metricCard(
+                      width: cardWidth,
+                      title: 'Pass / SM / NPL',
+                      value: '$pass Pass · $sm SM · $npl NPL',
+                      accent: Colors.deepOrange.shade800,
+                    ),
+                  ],
+                );
+              },
             ),
-            const SizedBox(height: 18),
-            const Text(
-              'Portfolio Quality Breakdown (Normal · Pass 1–30d · SM 31–90d · NPL >90d)',
-              style: TextStyle(
-                color: _awashNavy,
-                fontWeight: FontWeight.w800,
-                fontSize: 13,
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: _awashSurface,
+                borderRadius: BorderRadius.circular(9),
+                border: Border.all(color: _awashNavy.withAlpha(25)),
               ),
-            ),
-            const SizedBox(height: 10),
-            _portfolioBar(
-              label: 'Normal (Up to date / countdown)',
-              count: normal,
-              total: total,
-              color: Colors.green.shade700,
-            ),
-            _portfolioBar(
-              label: 'Pass (1–30 days overdue)',
-              count: pass,
-              total: total,
-              color: Colors.amber.shade800,
-            ),
-            _portfolioBar(
-              label: 'SM — Special Mention (31–90 days overdue)',
-              count: sm,
-              total: total,
-              color: _awashOrange,
-            ),
-            _portfolioBar(
-              label: 'NPL — Non-Performing Loan (>90 days overdue)',
-              count: npl,
-              total: total,
-              color: Colors.red.shade700,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Portfolio Classification Breakdown',
+                    style: TextStyle(
+                      color: _awashNavy,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 11,
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  _portfolioBar(
+                    label: 'Normal',
+                    count: normal,
+                    total: total,
+                    color: Colors.green.shade700,
+                  ),
+                  _portfolioBar(
+                    label: 'Pass (1–30d)',
+                    count: pass,
+                    total: total,
+                    color: Colors.amber.shade800,
+                  ),
+                  _portfolioBar(
+                    label: 'SM (31–90d)',
+                    count: sm,
+                    total: total,
+                    color: _awashOrange,
+                  ),
+                  _portfolioBar(
+                    label: 'NPL (>90d)',
+                    count: npl,
+                    total: total,
+                    color: Colors.red.shade700,
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -2339,16 +2407,17 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   }
 
   Widget _metricCard({
+    required double width,
     required String title,
     required String value,
     required Color accent,
   }) {
     return Container(
-      width: 240,
-      padding: const EdgeInsets.all(14),
+      width: width,
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
       decoration: BoxDecoration(
         color: _awashSurface,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(8),
         border: Border.all(color: accent.withAlpha(65)),
       ),
       child: Column(
@@ -2356,18 +2425,22 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         children: [
           Text(
             title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              color: _awashNavy.withAlpha(190),
-              fontSize: 11,
+              color: _awashNavy.withAlpha(195),
+              fontSize: 10,
               fontWeight: FontWeight.w700,
             ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 2),
           Text(
             value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: accent,
-              fontSize: 16,
+              fontSize: 13,
               fontWeight: FontWeight.w800,
             ),
           ),
@@ -2386,39 +2459,42 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     final pct = (ratio * 100).toStringAsFixed(1);
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                label,
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: _awashNavyDark,
-                ),
+          SizedBox(
+            width: 82,
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                color: _awashNavyDark,
               ),
-              Text(
-                '$count ($pct%)',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                  color: color,
-                ),
-              ),
-            ],
+            ),
           ),
-          const SizedBox(height: 4),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: LinearProgressIndicator(
-              value: ratio,
-              minHeight: 10,
-              backgroundColor: _awashNavy.withAlpha(18),
-              valueColor: AlwaysStoppedAnimation<Color>(color),
+          Expanded(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(
+                value: ratio,
+                minHeight: 7,
+                backgroundColor: _awashNavy.withAlpha(18),
+                valueColor: AlwaysStoppedAnimation<Color>(color),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          SizedBox(
+            width: 72,
+            child: Text(
+              '$count ($pct%)',
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w800,
+                color: color,
+              ),
             ),
           ),
         ],
@@ -2436,17 +2512,17 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   }) {
     Widget buildChip(String label, int count, Color color) {
       return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
         decoration: BoxDecoration(
           color: color.withAlpha(20),
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(12),
           border: Border.all(color: color.withAlpha(90)),
         ),
         child: Text(
           '$label ($count)',
           style: TextStyle(
             color: color,
-            fontSize: 12,
+            fontSize: 10.5,
             fontWeight: FontWeight.w700,
           ),
         ),
@@ -2454,8 +2530,8 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     }
 
     return Wrap(
-      spacing: 6,
-      runSpacing: 6,
+      spacing: 4,
+      runSpacing: 4,
       children: [
         buildChip('All', total, _awashNavy),
         buildChip('Normal', normal, Colors.green.shade700),
@@ -2474,33 +2550,35 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         Expanded(
           child: TextField(
             decoration: InputDecoration(
-              hintText: 'Search account, borrower, contact, mode, or status...',
-              prefixIcon: const Icon(Icons.search_rounded, size: 20),
+              hintText: 'Search account, borrower, contact, mode...',
+              prefixIcon: const Icon(Icons.search_rounded, size: 18),
               isDense: true,
               filled: true,
               fillColor: Colors.white,
               contentPadding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 10,
+                horizontal: 10,
+                vertical: 7,
               ),
               border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(8),
                 borderSide: BorderSide(color: _awashNavy.withAlpha(50)),
               ),
             ),
+            style: const TextStyle(fontSize: 12),
             onChanged: (value) => setState(() => _searchText = value),
           ),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: 6),
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 6),
           decoration: BoxDecoration(
             color: Colors.white,
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(8),
             border: Border.all(color: _awashNavy.withAlpha(50)),
           ),
           child: DropdownButton<String>(
             value: _selectedFilter,
+            isDense: true,
             underline: const SizedBox.shrink(),
             items: filterOptions
                 .map(
@@ -2509,7 +2587,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                     child: Text(
                       f,
                       style: const TextStyle(
-                        fontSize: 13,
+                        fontSize: 12,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -2528,17 +2606,17 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   Widget _buildStatusBanner() {
     if (_uploadError != null) {
       return Container(
-        padding: const EdgeInsets.all(10),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
           color: Colors.red.withAlpha(18),
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(8),
           border: Border.all(color: Colors.red.withAlpha(90)),
         ),
         child: Text(
           _uploadError!,
           style: TextStyle(
             color: Colors.red.shade800,
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: FontWeight.w600,
           ),
         ),
@@ -2546,10 +2624,10 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     }
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
         color: _awashNavy.withAlpha(14),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(8),
         border: Border.all(color: _awashNavy.withAlpha(50)),
       ),
       child: Row(
@@ -2557,22 +2635,26 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         children: [
           Expanded(
             child: Text(
-              'Saved sheet: $_loadedFileName (${_records.length} borrowers · Pa = Paid · Np = Not Paid)',
+              '$_loadedFileName (${_records.length} loans · Pa = Paid · Np = Not Paid)',
+              overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 color: _awashNavyDark,
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: FontWeight.w600,
               ),
             ),
           ),
-          TextButton(
-            onPressed: _deleteSavedDocument,
-            child: Text(
-              'Delete',
-              style: TextStyle(
-                color: Colors.red.shade700,
-                fontWeight: FontWeight.w700,
-                fontSize: 12,
+          InkWell(
+            onTap: _deleteSavedDocument,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              child: Text(
+                'Delete',
+                style: TextStyle(
+                  color: Colors.red.shade700,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 11,
+                ),
               ),
             ),
           ),
@@ -2584,10 +2666,10 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   Widget _buildEmptyCard() {
     return Center(
       child: Container(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(
           color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(14),
           border: Border.all(color: _awashNavy.withAlpha(35)),
         ),
         child: Column(
@@ -2595,19 +2677,19 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           children: [
             const Icon(
               Icons.account_balance_wallet_outlined,
-              size: 46,
+              size: 42,
               color: _awashNavy,
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             const Text(
-              'No loan records match the current view. Tap "Upload Sheet" to import your Excel or CSV file.',
+              'No loan records match the current view. Tap "Upload" to import your Excel or CSV file.',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: 12),
             ElevatedButton.icon(
               onPressed: _isLoadingFile ? null : _handleUploadSheet,
-              icon: const Icon(Icons.upload_file_rounded, size: 18),
+              icon: const Icon(Icons.upload_file_rounded, size: 16),
               label: Text(
                 _isLoadingFile
                     ? 'Uploading...'
@@ -2617,11 +2699,11 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                 backgroundColor: _awashOrange,
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 18,
-                  vertical: 12,
+                  horizontal: 16,
+                  vertical: 10,
                 ),
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(8),
                 ),
               ),
             ),
@@ -2658,7 +2740,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       clipBehavior: Clip.hardEdge,
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: _awashNavy.withAlpha(45)),
       ),
       child: SingleChildScrollView(
@@ -2668,18 +2750,18 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
             key: _fullTableCaptureKey,
             child: Container(
               color: Colors.white,
-              padding: const EdgeInsets.all(10),
+              padding: const EdgeInsets.all(8),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
+                      horizontal: 10,
+                      vertical: 6,
                     ),
                     decoration: BoxDecoration(
                       color: _awashNavy,
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: BorderRadius.circular(7),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -2689,7 +2771,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                           style: TextStyle(
                             color: _awashOrange,
                             fontWeight: FontWeight.w800,
-                            fontSize: 12,
+                            fontSize: 11,
                           ),
                         ),
                         Text(
@@ -2697,18 +2779,21 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                           style: const TextStyle(
                             color: Colors.white,
                             fontWeight: FontWeight.w700,
-                            fontSize: 12,
+                            fontSize: 11,
                           ),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 6),
                   DataTable(
+                    headingRowHeight: 38,
+                    dataRowMinHeight: 38,
+                    dataRowMaxHeight: 46,
                     headingRowColor: WidgetStateProperty.all(
                       _awashNavy.withAlpha(18),
                     ),
-                    columnSpacing: 16,
+                    columnSpacing: 14,
                     columns: columns,
                     rows: rows.map((rec) {
                       final status = rec.classificationStatus(now);
@@ -2802,8 +2887,8 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                             children: [
                               Container(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 4,
+                                  horizontal: 7,
+                                  vertical: 3,
                                 ),
                                 decoration: BoxDecoration(
                                   color: color.withAlpha(22),
@@ -2816,11 +2901,11 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                                   style: TextStyle(
                                     color: color,
                                     fontWeight: FontWeight.w700,
-                                    fontSize: 12,
+                                    fontSize: 11.5,
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 8),
+                              const SizedBox(width: 6),
                               _tickBox(
                                 label: 'Pa',
                                 tooltip: 'Term payment paid',
@@ -2864,10 +2949,10 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                                       children: [
                                         const Icon(
                                           Icons.call_rounded,
-                                          size: 15,
+                                          size: 14,
                                           color: Colors.green,
                                         ),
-                                        const SizedBox(width: 5),
+                                        const SizedBox(width: 4),
                                         Text(
                                           displayContact,
                                           style: const TextStyle(
@@ -2907,7 +2992,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         onTap: onTap,
         borderRadius: BorderRadius.circular(5),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
           decoration: BoxDecoration(
             color: isTicked ? color.withAlpha(25) : Colors.grey.shade100,
             borderRadius: BorderRadius.circular(5),
@@ -2923,14 +3008,14 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                 isTicked
                     ? Icons.check_box_rounded
                     : Icons.check_box_outline_blank_rounded,
-                size: 15,
+                size: 14,
                 color: isTicked ? color : Colors.grey.shade600,
               ),
               const SizedBox(width: 2),
               Text(
                 label,
                 style: TextStyle(
-                  fontSize: 11,
+                  fontSize: 10.5,
                   fontWeight: FontWeight.w700,
                   color: isTicked ? color : Colors.grey.shade700,
                 ),
