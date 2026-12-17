@@ -160,6 +160,8 @@ class _LoanPersistenceStore {
   }
 }
 
+/// Preserves exact string formatting from the uploaded document, including
+/// leading zeros (e.g., "0100123456" or "0911223344").
 String preserveLeadingZeros(String? raw) {
   if (raw == null) return '';
   final trimmed = raw.trim();
@@ -174,11 +176,12 @@ String preserveLeadingZeros(String? raw) {
   return trimmed;
 }
 
+/// Normalizes Ethiopian mobile numbers to +2519XXXXXXXX / +2517XXXXXXXX,
+/// or returns null if the value is not a standard 9-digit ET mobile.
 String? normalizeEthiopianMobile(String? raw) {
   if (raw == null) return null;
   final trimmed = raw.trim();
   if (trimmed.isEmpty) return null;
-
   if (RegExp(r'[A-Za-z]').hasMatch(trimmed)) return null;
 
   String digits = trimmed.replaceAll(RegExp(r'[^0-9]'), '');
@@ -195,8 +198,55 @@ String? normalizeEthiopianMobile(String? raw) {
   if (digits.length == 9 && (digits.startsWith('9') || digits.startsWith('7'))) {
     return '+251$digits';
   }
-
   return null;
+}
+
+/// Returns a display-safe contact string: normalized +251 mobile if matched,
+/// otherwise the original trimmed/leading-zero-preserved string.
+String formatContactForDisplay(String? raw) {
+  final preserved = preserveLeadingZeros(raw);
+  if (preserved.isEmpty) return '';
+  return normalizeEthiopianMobile(preserved) ?? preserved;
+}
+
+bool _looksLikePhoneNumber(String raw) {
+  final s = raw.trim();
+  if (s.isEmpty || RegExp(r'[A-Za-z]').hasMatch(s)) return false;
+  if (normalizeEthiopianMobile(s) != null) return true;
+  final digitsOnly = s.replaceAll(RegExp(r'[^0-9]'), '');
+  // Avoid matching dates like 20250127 or tiny serial numbers
+  if (digitsOnly.length >= 7 && digitsOnly.length <= 15) {
+    final hasPhonePunctuation = s.startsWith('+') ||
+        s.startsWith('0') ||
+        s.contains('-') ||
+        s.contains(' ');
+    if (hasPhonePunctuation ||
+        digitsOnly.length == 9 ||
+        digitsOnly.length == 10 ||
+        digitsOnly.length == 12) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// Parses an annual interest rate from strings like "14%", "14.5", or "0.14".
+/// Returns annual rate as a decimal fraction (e.g., 14% -> 0.14).
+double? parseAnnualInterestRateFraction(String? raw) {
+  if (raw == null) return null;
+  final s = raw.trim();
+  if (s.isEmpty || s == '—' || s == '-') return null;
+
+  final numVal = double.tryParse(s.replaceAll(RegExp(r'[^0-9.\-]'), ''));
+  if (numVal == null || numVal < 0) return null;
+
+  if (s.contains('%')) {
+    return numVal / 100.0;
+  }
+  if (numVal > 0 && numVal < 1.0) {
+    return numVal;
+  }
+  return numVal / 100.0;
 }
 
 class TenureDifference {
@@ -361,10 +411,7 @@ class LoanFollowupRecord {
   final double arrearsAmount;
   final String contactText;
 
-  /// Number of scheduled term payments confirmed as paid ("Pa").
   int paidTermsCount;
-
-  /// True when "Np" is explicitly ticked to mark no payment / unpaid term.
   bool noPaymentRecorded;
 
   LoanFollowupRecord({
@@ -384,11 +431,50 @@ class LoanFollowupRecord {
         endDate = _dateOnly(
           endDate ?? _addMonths(_dateOnly(startingDate), 12),
         ),
-        contactText = preserveLeadingZeros(contactText);
+        contactText = formatContactForDisplay(contactText);
 
   TenureDifference get tenure => calculateTenureMinusDates(startingDate, endDate);
 
   String get tenureLabel => tenure.label;
+
+  double? get annualRateFraction => parseAnnualInterestRateFraction(interestText);
+
+  double calculatedInterestOnOutstanding(DateTime referenceDate) {
+    final rate = annualRateFraction;
+    if (rate == null || rate <= 0 || outstandingBalance <= 0) return 0.0;
+
+    final start = _dateOnly(startingDate);
+    final end = _dateOnly(endDate);
+    final ref = _dateOnly(referenceDate);
+    final effectiveEnd = ref.isAfter(end) ? end : ref;
+
+    if (!effectiveEnd.isAfter(start)) return 0.0;
+    final elapsedDays = effectiveEnd.difference(start).inDays;
+    final yearFraction = elapsedDays / 365.0;
+    return outstandingBalance * rate * yearFraction;
+  }
+
+  double annualizedInterestOnOutstanding() {
+    final rate = annualRateFraction;
+    if (rate == null || rate <= 0 || outstandingBalance <= 0) return 0.0;
+    return outstandingBalance * rate;
+  }
+
+  String interestCalculationSummary(DateTime referenceDate) {
+    final rate = annualRateFraction;
+    if (rate == null || rate <= 0) {
+      return 'No rate found in Interest column';
+    }
+    final pct =
+        (rate * 100).toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+    final start = _dateOnly(startingDate);
+    final end = _dateOnly(endDate);
+    final ref = _dateOnly(referenceDate);
+    final effectiveEnd = ref.isAfter(end) ? end : ref;
+    final days =
+        effectiveEnd.isAfter(start) ? effectiveEnd.difference(start).inDays : 0;
+    return '$pct% p.a. on Outstanding Balance ($days days elapsed)';
+  }
 
   Map<String, dynamic> toJson() => {
         'accountNumber': accountNumber,
@@ -416,10 +502,9 @@ class LoanFollowupRecord {
           DateTime.now(),
     );
     final parsedEnd = DateTime.tryParse((map['endDate'] ?? '').toString());
-    final rawContact = preserveLeadingZeros(
+    final rawContact = formatContactForDisplay(
       (map['contactText'] ?? map['phoneNumber'] ?? '').toString(),
     );
-    final normalizedPhone = normalizeEthiopianMobile(rawContact);
 
     return LoanFollowupRecord(
       accountNumber: preserveLeadingZeros(map['accountNumber']?.toString()),
@@ -431,11 +516,10 @@ class LoanFollowupRecord {
       interestText: (map['interestText'] ?? '').toString(),
       outstandingBalance:
           (map['outstandingBalance'] as num?)?.toDouble() ?? 0.0,
-      arrearsAmount:
-          (map['arrearsAmount'] as num?)?.toDouble() ??
-              (map['repaymentAmount'] as num?)?.toDouble() ??
-              0.0,
-      contactText: normalizedPhone ?? rawContact,
+      arrearsAmount: (map['arrearsAmount'] as num?)?.toDouble() ??
+          (map['repaymentAmount'] as num?)?.toDouble() ??
+          0.0,
+      contactText: rawContact,
       paidTermsCount: (map['paidTermsCount'] as num?)?.toInt() ?? 0,
       noPaymentRecorded: map['noPaymentRecorded'] == true ||
           map['forceUnpaidActiveTerm'] == true,
@@ -453,8 +537,6 @@ class LoanFollowupRecord {
     return DateTime(year, month, day);
   }
 
-  /// Generates scheduled installment dates from Starting Date using
-  /// Mode of Repayment up to End Date.
   List<DateTime> get scheduledInstallmentDates {
     final start = _dateOnly(startingDate);
     final end = _dateOnly(endDate);
@@ -513,7 +595,6 @@ class LoanFollowupRecord {
     return remaining;
   }
 
-  /// Active due date shown in Over/Left Date.
   DateTime activeDueDate(DateTime referenceDate) {
     final unpaid = unpaidDueDates(referenceDate);
     if (unpaid.isNotEmpty) {
@@ -523,7 +604,6 @@ class LoanFollowupRecord {
     return dueDateForTerm(nextTerm);
   }
 
-  /// Positive = days overdue (past Over/Left Date); Negative = days left.
   int daysDeltaFromDueDate(DateTime referenceDate) {
     final today = _dateOnly(referenceDate);
     final due = _dateOnly(activeDueDate(today));
@@ -554,8 +634,6 @@ class LoanFollowupRecord {
     return daysDeltaFromDueDate(referenceDate) > 0;
   }
 
-  /// "Pa" is ticked when term payment has been recorded as paid and no unpaid
-  /// due terms remain.
   bool paTicked(DateTime referenceDate) {
     if (noPaymentRecorded) return false;
     final dueUpToToday = _allDueDatesUpTo(referenceDate).length;
@@ -565,7 +643,6 @@ class LoanFollowupRecord {
     return paidTermsCount > 0;
   }
 
-  /// "Np" is ticked when there is no paid term payment / unpaid term on the customer.
   bool npTicked(DateTime referenceDate) {
     if (noPaymentRecorded) return true;
     final dueUpToToday = _allDueDatesUpTo(referenceDate).length;
@@ -575,7 +652,6 @@ class LoanFollowupRecord {
     return false;
   }
 
-  /// Marks term payment as paid ("Pa").
   void onTickPa(DateTime referenceDate) {
     noPaymentRecorded = false;
     final dueUpToToday = _allDueDatesUpTo(referenceDate).length;
@@ -586,7 +662,6 @@ class LoanFollowupRecord {
     }
   }
 
-  /// Marks no term payment / unpaid ("Np").
   void onTickNp(DateTime referenceDate) {
     final dueUpToToday = _allDueDatesUpTo(referenceDate).length;
     if (paidTermsCount > 0 && paidTermsCount >= dueUpToToday) {
@@ -639,6 +714,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   String _selectedFilter = 'All';
   String _searchText = '';
   bool _showDashboardView = false;
+  bool _showCalculatedInterest = true;
   bool _isLoadingFile = false;
   bool _isExportingPng = false;
   bool _isRestoring = true;
@@ -683,6 +759,9 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
               ..addAll(restored);
             _loadedFileName = decoded['fileName']?.toString();
           }
+          if (decoded['showCalculatedInterest'] is bool) {
+            _showCalculatedInterest = decoded['showCalculatedInterest'] as bool;
+          }
           _isRestoring = false;
         });
       }
@@ -699,9 +778,73 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     final payload = jsonEncode({
       'fileName': _loadedFileName ?? 'Uploaded Loan Sheet',
       'savedAt': DateTime.now().toIso8601String(),
+      'showCalculatedInterest': _showCalculatedInterest,
       'records': _records.map((r) => r.toJson()).toList(),
     });
     await _LoanPersistenceStore.write(payload);
+  }
+
+  Future<void> _toggleCalculatedInterestView() async {
+    setState(() => _showCalculatedInterest = !_showCalculatedInterest);
+    await _persistCurrentDocument();
+  }
+
+  void _showInterestDetailsDialog(LoanFollowupRecord rec, DateTime now) {
+    final accrued = rec.calculatedInterestOnOutstanding(now);
+    final annual = rec.annualizedInterestOnOutstanding();
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          rec.borrowerName,
+          style: const TextStyle(
+            color: _awashNavy,
+            fontWeight: FontWeight.w800,
+            fontSize: 16,
+          ),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Account: ${rec.accountNumber.isEmpty ? "—" : rec.accountNumber}',
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Outstanding Balance: ${_moneyFormat.format(rec.outstandingBalance)}',
+            ),
+            Text(
+              'Sheet Interest Rate: ${rec.interestText.isEmpty ? "—" : rec.interestText}',
+            ),
+            const Divider(height: 16),
+            Text(
+              'Accrued Interest (to ${_dateFormat.format(now)}): ${_moneyFormat.format(accrued)}',
+              style: const TextStyle(
+                fontWeight: FontWeight.w800,
+                color: _awashNavyDark,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Annualized Interest on Outstanding: ${_moneyFormat.format(annual)} / yr',
+              style: const TextStyle(fontSize: 12, color: Colors.black87),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              rec.interestCalculationSummary(now),
+              style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _deleteSavedDocument() async {
@@ -752,7 +895,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   }
 
   Future<void> _initiateCall(LoanFollowupRecord rec) async {
-    final phone = normalizeEthiopianMobile(rec.contactText) ?? rec.contactText;
+    final phone = formatContactForDisplay(rec.contactText);
     if (phone.trim().isEmpty) return;
 
     await Clipboard.setData(ClipboardData(text: phone));
@@ -1203,75 +1346,206 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   }
 
   static const _accountNumberSynonyms = {
-    'account_number', 'account number', 'account_no', 'account no',
-    'acct_number', 'acct number', 'acct_no', 'acct no', 'loan_account',
-    'loan account', 'account', 'acct', 'acc_no', 'acc no',
+    'account_number',
+    'account number',
+    'account_no',
+    'account no',
+    'acct_number',
+    'acct number',
+    'acct_no',
+    'acct no',
+    'loan_account',
+    'loan account',
+    'account',
+    'acct',
+    'acc_no',
+    'acc no',
   };
 
   static const _borrowerSynonyms = {
-    'borrower', 'borrower_name', 'borrower name', 'client', 'client_name',
-    'client name', 'customer', 'customer_name', 'customer name', 'member',
-    'member_name', 'account_holder', 'account holder', 'holder', 'holder_name',
-    'applicant', 'applicant_name', 'debtor', 'full_name', 'full name', 'name',
+    'borrower',
+    'borrower_name',
+    'borrower name',
+    'client',
+    'client_name',
+    'client name',
+    'customer',
+    'customer_name',
+    'customer name',
+    'member',
+    'member_name',
+    'account_holder',
+    'account holder',
+    'holder',
+    'holder_name',
+    'applicant',
+    'applicant_name',
+    'debtor',
+    'full_name',
+    'full name',
+    'name',
   };
 
   static const _loanAmountSynonyms = {
-    'loan_amount', 'loan amount', 'loan', 'principal', 'principal_amount',
-    'principal amount', 'disbursed_amount', 'disbursed amount',
-    'disbursement_amount', 'facility_amount', 'facility amount',
-    'sanctioned_amount', 'sanctioned amount', 'advance', 'advance_amount',
-    'loan_size', 'amount',
+    'loan_amount',
+    'loan amount',
+    'loan',
+    'principal',
+    'principal_amount',
+    'principal amount',
+    'disbursed_amount',
+    'disbursed amount',
+    'disbursement_amount',
+    'facility_amount',
+    'facility amount',
+    'sanctioned_amount',
+    'sanctioned amount',
+    'advance',
+    'advance_amount',
+    'loan_size',
+    'amount',
   };
 
   static const _startDateSynonyms = {
-    'starting_date', 'starting date', 'start_date', 'start date',
-    'disbursement_date', 'disbursement date', 'disbursed_date',
-    'disbursed date', 'value_date', 'value date', 'effective_date',
-    'effective date', 'commencement_date', 'commencement date', 'loan_date',
-    'loan date', 'grant_date', 'grant date', 'opening_date', 'opening date',
+    'starting_date',
+    'starting date',
+    'start_date',
+    'start date',
+    'disbursement_date',
+    'disbursement date',
+    'disbursed_date',
+    'disbursed date',
+    'value_date',
+    'value date',
+    'effective_date',
+    'effective date',
+    'commencement_date',
+    'commencement date',
+    'loan_date',
+    'loan date',
+    'grant_date',
+    'grant date',
+    'opening_date',
+    'opening date',
     'date',
   };
 
   static const _endDateSynonyms = {
-    'end_date', 'end date', 'ending_date', 'ending date', 'due_date',
-    'due date', 'maturity_date', 'maturity date', 'expiry_date',
-    'expiry date', 'expiration_date', 'expiration date', 'finish_date',
-    'finish date', 'completion_date', 'completion date', 'close_date',
+    'end_date',
+    'end date',
+    'ending_date',
+    'ending date',
+    'due_date',
+    'due date',
+    'maturity_date',
+    'maturity date',
+    'expiry_date',
+    'expiry date',
+    'expiration_date',
+    'expiration date',
+    'finish_date',
+    'finish date',
+    'completion_date',
+    'completion date',
+    'close_date',
     'close date',
+    'end',
+    'maturity',
+    'expiry',
   };
 
   static const _repaymentModeSynonyms = {
-    'mode_of_repayment', 'mode of repayment', 'repayment_mode',
-    'repayment mode', 'payment_mode', 'payment mode', 'repayment_frequency',
-    'repayment frequency', 'payment_frequency', 'payment frequency',
-    'frequency', 'installment_mode', 'installment mode',
-    'installment_frequency', 'installment frequency', 'schedule',
-    'repayment_schedule', 'cycle', 'billing_cycle', 'mode',
+    'mode_of_repayment',
+    'mode of repayment',
+    'repayment_mode',
+    'repayment mode',
+    'payment_mode',
+    'payment mode',
+    'repayment_frequency',
+    'repayment frequency',
+    'payment_frequency',
+    'payment frequency',
+    'frequency',
+    'installment_mode',
+    'installment mode',
+    'installment_frequency',
+    'installment frequency',
+    'schedule',
+    'repayment_schedule',
+    'cycle',
+    'billing_cycle',
+    'mode',
   };
 
   static const _interestSynonyms = {
-    'interest', 'interest_rate', 'interest rate', 'rate', 'int_rate',
-    'int rate', 'apr', 'roi',
+    'interest',
+    'interest_rate',
+    'interest rate',
+    'interest_pct',
+    'interest (%)',
+    'int_rate',
+    'int rate',
+    'int',
+    'rate',
+    'apr',
+    'roi',
   };
 
   static const _outstandingBalanceSynonyms = {
-    'outstanding_balance', 'outstanding balance', 'outstanding', 'balance',
-    'remaining_balance', 'remaining balance', 'loan_balance', 'loan balance',
-    'current_balance', 'current balance',
+    'outstanding_balance',
+    'outstanding balance',
+    'outstanding',
+    'balance',
+    'remaining_balance',
+    'remaining balance',
+    'loan_balance',
+    'loan balance',
+    'current_balance',
+    'current balance',
   };
 
   static const _arrearsAmountSynonyms = {
-    'arrears_amount', 'arrears amount', 'arrears', 'repayment_amount',
-    'repayment amount', 'repayment', 'installment_amount',
-    'installment amount', 'installment', 'instalment', 'instalment_amount',
-    'emi', 'periodic_payment', 'periodic payment', 'payment_amount',
-    'payment amount', 'due_amount', 'due amount',
+    'arrears_amount',
+    'arrears amount',
+    'arrears',
+    'repayment_amount',
+    'repayment amount',
+    'repayment',
+    'installment_amount',
+    'installment amount',
+    'installment',
+    'instalment',
+    'instalment_amount',
+    'emi',
+    'periodic_payment',
+    'periodic payment',
+    'payment_amount',
+    'payment amount',
+    'due_amount',
+    'due amount',
   };
 
   static const _contactSynonyms = {
-    'contact', 'contact_number', 'contact number', 'phone', 'phone_number',
-    'phone number', 'mobile', 'mobile_number', 'mobile number', 'tel',
-    'telephone', 'cell', 'cell_phone', 'whatsapp',
+    'contact',
+    'contact_number',
+    'contact number',
+    'contact_no',
+    'contact no',
+    'phone',
+    'phone_number',
+    'phone number',
+    'phone_no',
+    'phone no',
+    'mobile',
+    'mobile_number',
+    'mobile number',
+    'mobile_no',
+    'mobile no',
+    'tel',
+    'telephone',
+    'cell',
+    'cell_phone',
+    'whatsapp',
   };
 
   int _conceptMatchScore(String headerCell, Set<String> synonyms) {
@@ -1397,7 +1671,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       contentHint: (v) =>
           RegExp(r'^[0-9]{4,}$').hasMatch(v.replaceAll(RegExp(r'[\s\-]'), '')) &&
           _parseFlexibleDate(v) == null &&
-          normalizeEthiopianMobile(v) == null,
+          !_looksLikePhoneNumber(v),
     );
     final borrowerCol = pickColumn(
       _borrowerSynonyms,
@@ -1433,7 +1707,8 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     );
     final contactCol = pickColumn(
       _contactSynonyms,
-      minHeaderScore: 75,
+      contentHint: _looksLikePhoneNumber,
+      minHeaderScore: 20,
     );
 
     return _HeaderMapping(
@@ -1526,7 +1801,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           }
           if (_parseFlexibleDate(t) != null) continue;
           if (RepaymentFrequency.tryParse(t) != null) continue;
-          if (normalizeEthiopianMobile(t) != null) continue;
+          if (_looksLikePhoneNumber(t)) continue;
           if (RegExp(r'[A-Za-z]').hasMatch(t)) {
             borrower = t;
             break;
@@ -1547,20 +1822,16 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           );
       final mode = RepaymentFrequency.parse(getCell(modeCol));
       final interestRaw = getCell(interestCol).trim();
-      final interestNum = double.tryParse(
-        interestRaw.replaceAll(RegExp(r'[^0-9.\-]'), ''),
-      );
+      final rateFraction = parseAnnualInterestRateFraction(interestRaw);
       final interestFormatted = interestRaw.isEmpty
           ? '—'
-          : (interestNum != null && !interestRaw.contains('%')
-              ? '${_moneyFormat.format(interestNum)}%'
+          : (rateFraction != null && !interestRaw.contains('%')
+              ? '${_moneyFormat.format(rateFraction * 100)}%'
               : interestRaw);
 
       final outstandingBalance = _parseNumber(getCell(outstandingCol));
       final arrearsAmount = _parseNumber(getCell(arrearsCol));
-
-      final rawContact = preserveLeadingZeros(getCell(contactCol));
-      final contactNormalized = normalizeEthiopianMobile(rawContact);
+      final contactDisplay = formatContactForDisplay(getCell(contactCol));
 
       list.add(
         LoanFollowupRecord(
@@ -1573,7 +1844,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           interestText: interestFormatted,
           outstandingBalance: outstandingBalance,
           arrearsAmount: arrearsAmount,
-          contactText: contactNormalized ?? rawContact,
+          contactText: contactDisplay,
           paidTermsCount: 0,
         ),
       );
@@ -1611,14 +1882,26 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
 
     final patterns = [
       'dd/MM/yyyy',
+      'd/M/yyyy',
+      'd/MM/yyyy',
+      'dd/M/yyyy',
       'MM/dd/yyyy',
+      'M/d/yyyy',
+      'M/dd/yyyy',
+      'MM/d/yyyy',
       'yyyy-MM-dd',
       'yyyy/MM/dd',
       'dd-MM-yyyy',
+      'd-M-yyyy',
       'MM-dd-yyyy',
+      'M-d-yyyy',
       'dd.MM.yyyy',
+      'd.M.yyyy',
+      'dd-MMM-yyyy',
+      'd-MMM-yyyy',
       'MMM dd, yyyy',
       'dd MMM yyyy',
+      'd MMM yyyy',
       'MMMM dd, yyyy',
     ];
     for (final p in patterns) {
@@ -1805,8 +2088,10 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         spacing: 8,
         runSpacing: 8,
         children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 6,
+            runSpacing: 6,
             children: [
               ChoiceChip(
                 label: const Text('Loan Followup Table'),
@@ -1819,7 +2104,6 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                 ),
                 onSelected: (_) => setState(() => _showDashboardView = false),
               ),
-              const SizedBox(width: 6),
               ChoiceChip(
                 label: const Text('Branch Dashboard'),
                 selected: _showDashboardView,
@@ -1830,6 +2114,22 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                   fontSize: 12,
                 ),
                 onSelected: (_) => setState(() => _showDashboardView = true),
+              ),
+              FilterChip(
+                label: Text(
+                  _showCalculatedInterest
+                      ? 'Calc. Interest: ON'
+                      : 'Calc. Interest: OFF',
+                ),
+                selected: _showCalculatedInterest,
+                selectedColor: _awashNavy.withAlpha(24),
+                checkmarkColor: _awashNavy,
+                labelStyle: const TextStyle(
+                  color: _awashNavy,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12,
+                ),
+                onSelected: (_) => _toggleCalculatedInterestView(),
               ),
             ],
           ),
@@ -1882,6 +2182,10 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         _records.fold<double>(0, (sum, r) => sum + r.outstandingBalance);
     final totalArrears =
         _records.fold<double>(0, (sum, r) => sum + r.arrearsAmount);
+    final totalAccruedInterest = _records.fold<double>(
+      0,
+      (sum, r) => sum + r.calculatedInterestOnOutstanding(now),
+    );
 
     return RepaintBoundary(
       key: _dashboardCaptureKey,
@@ -1981,6 +2285,11 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                   title: 'Total Outstanding Balance',
                   value: _moneyFormat.format(totalOutstanding),
                   accent: _awashOrange,
+                ),
+                _metricCard(
+                  title: 'System Calc. Interest on Outst.',
+                  value: _moneyFormat.format(totalAccruedInterest),
+                  accent: _awashNavyDark,
                 ),
                 _metricCard(
                   title: 'Total Arrears / Repayment',
@@ -2331,6 +2640,24 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     List<LoanFollowupRecord> rows,
     DateTime now,
   ) {
+    final columns = <DataColumn>[
+      const DataColumn(label: Text('Account Number')),
+      const DataColumn(label: Text('Borrower Name')),
+      const DataColumn(label: Text('Loan Amount')),
+      const DataColumn(label: Text('Starting Date')),
+      const DataColumn(label: Text('End Date')),
+      const DataColumn(label: Text('Mode of Repayment')),
+      const DataColumn(label: Text('Tenure')),
+      const DataColumn(label: Text('Interest')),
+      const DataColumn(label: Text('Outstanding Balance')),
+      if (_showCalculatedInterest)
+        const DataColumn(label: Text('System Calc. Interest')),
+      const DataColumn(label: Text('Arrears Amount')),
+      const DataColumn(label: Text('Over/Left Date')),
+      const DataColumn(label: Text('Status')),
+      const DataColumn(label: Text('Contact')),
+    ];
+
     return Container(
       width: double.infinity,
       clipBehavior: Clip.hardEdge,
@@ -2387,21 +2714,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                       _awashNavy.withAlpha(18),
                     ),
                     columnSpacing: 16,
-                    columns: const [
-                      DataColumn(label: Text('Account Number')),
-                      DataColumn(label: Text('Borrower Name')),
-                      DataColumn(label: Text('Loan Amount')),
-                      DataColumn(label: Text('Starting Date')),
-                      DataColumn(label: Text('End Date')),
-                      DataColumn(label: Text('Mode of Repayment')),
-                      DataColumn(label: Text('Tenure')),
-                      DataColumn(label: Text('Interest')),
-                      DataColumn(label: Text('Outstanding Balance')),
-                      DataColumn(label: Text('Arrears Amount')),
-                      DataColumn(label: Text('Over/Left Date')),
-                      DataColumn(label: Text('Status')),
-                      DataColumn(label: Text('Contact')),
-                    ],
+                    columns: columns,
                     rows: rows.map((rec) {
                       final status = rec.classificationStatus(now);
                       final arrears = rec.isInArrears(now);
@@ -2409,153 +2722,172 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                       final pa = rec.paTicked(now);
                       final np = rec.npTicked(now);
                       final deltaDays = rec.daysDeltaFromDueDate(now);
-                      final formattedPhone =
-                          normalizeEthiopianMobile(rec.contactText);
                       final displayContact =
-                          formattedPhone ?? preserveLeadingZeros(rec.contactText);
+                          formatContactForDisplay(rec.contactText);
+                      final calcInterest =
+                          rec.calculatedInterestOnOutstanding(now);
 
-                      return DataRow(
-                        cells: [
-                          DataCell(
-                            Text(
-                              rec.accountNumber.isEmpty ? '—' : rec.accountNumber,
-                              style: const TextStyle(fontWeight: FontWeight.w700),
-                            ),
+                      final cells = <DataCell>[
+                        DataCell(
+                          Text(
+                            rec.accountNumber.isEmpty ? '—' : rec.accountNumber,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
                           ),
-                          DataCell(
-                            Text(
-                              rec.borrowerName,
-                              style:
-                                  const TextStyle(fontWeight: FontWeight.w600),
-                            ),
+                        ),
+                        DataCell(
+                          Text(
+                            rec.borrowerName,
+                            style: const TextStyle(fontWeight: FontWeight.w600),
                           ),
-                          DataCell(Text(_moneyFormat.format(rec.loanAmount))),
-                          DataCell(Text(_dateFormat.format(rec.startingDate))),
-                          DataCell(Text(_dateFormat.format(rec.endDate))),
-                          DataCell(Text(rec.repaymentMode.label)),
-                          DataCell(
-                            Text(
-                              rec.tenureLabel,
-                              style:
-                                  const TextStyle(fontWeight: FontWeight.w600),
-                            ),
+                        ),
+                        DataCell(Text(_moneyFormat.format(rec.loanAmount))),
+                        DataCell(Text(_dateFormat.format(rec.startingDate))),
+                        DataCell(Text(_dateFormat.format(rec.endDate))),
+                        DataCell(Text(rec.repaymentMode.label)),
+                        DataCell(
+                          Text(
+                            rec.tenureLabel,
+                            style: const TextStyle(fontWeight: FontWeight.w600),
                           ),
-                          DataCell(
-                            Text(
-                              rec.interestText.isEmpty ? '—' : rec.interestText,
-                            ),
+                        ),
+                        DataCell(
+                          Text(
+                            rec.interestText.isEmpty ? '—' : rec.interestText,
                           ),
+                        ),
+                        DataCell(
+                          Text(_moneyFormat.format(rec.outstandingBalance)),
+                        ),
+                        if (_showCalculatedInterest)
                           DataCell(
-                            Text(_moneyFormat.format(rec.outstandingBalance)),
-                          ),
-                          DataCell(
-                            Text(
-                              _moneyFormat.format(rec.arrearsAmount),
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                color: rec.arrearsAmount > 0
-                                    ? Colors.red.shade700
-                                    : _awashNavyDark,
+                            InkWell(
+                              onTap: () => _showInterestDetailsDialog(rec, now),
+                              borderRadius: BorderRadius.circular(6),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 4,
+                                ),
+                                child: Text(
+                                  _moneyFormat.format(calcInterest),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    color: _awashNavy,
+                                    decoration: TextDecoration.underline,
+                                  ),
+                                ),
                               ),
                             ),
                           ),
-                          DataCell(
-                            Text(
-                              rec.overLeftDateColumnText(now),
-                              style: TextStyle(
-                                fontWeight: FontWeight.w600,
-                                color: deltaDays > 0
-                                    ? Colors.red.shade700
-                                    : Colors.green.shade800,
+                        DataCell(
+                          Text(
+                            _moneyFormat.format(rec.arrearsAmount),
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: rec.arrearsAmount > 0
+                                  ? Colors.red.shade700
+                                  : _awashNavyDark,
+                            ),
+                          ),
+                        ),
+                        DataCell(
+                          Text(
+                            rec.overLeftDateColumnText(now),
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: deltaDays > 0
+                                  ? Colors.red.shade700
+                                  : Colors.green.shade800,
+                            ),
+                          ),
+                        ),
+                        DataCell(
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: color.withAlpha(22),
+                                  borderRadius: BorderRadius.circular(6),
+                                  border:
+                                      Border.all(color: color.withAlpha(110)),
+                                ),
+                                child: Text(
+                                  arrears ? '$status · Arrears' : status,
+                                  style: TextStyle(
+                                    color: color,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 12,
+                                  ),
+                                ),
                               ),
-                            ),
+                              const SizedBox(width: 8),
+                              _tickBox(
+                                label: 'Pa',
+                                tooltip: 'Term payment paid',
+                                isTicked: pa,
+                                color: Colors.green.shade700,
+                                onTap: () async {
+                                  setState(() => rec.onTickPa(now));
+                                  await _persistCurrentDocument();
+                                },
+                              ),
+                              const SizedBox(width: 4),
+                              _tickBox(
+                                label: 'Np',
+                                tooltip: 'No term payment paid / unpaid',
+                                isTicked: np,
+                                color: Colors.red.shade700,
+                                onTap: () async {
+                                  setState(() => rec.onTickNp(now));
+                                  await _persistCurrentDocument();
+                                },
+                              ),
+                            ],
                           ),
-                          DataCell(
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 4,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: color.withAlpha(22),
-                                    borderRadius: BorderRadius.circular(6),
-                                    border:
-                                        Border.all(color: color.withAlpha(110)),
-                                  ),
-                                  child: Text(
-                                    arrears ? '$status · Arrears' : status,
-                                    style: TextStyle(
-                                      color: color,
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 12,
+                        ),
+                        DataCell(
+                          displayContact.isEmpty
+                              ? const Text(
+                                  '—',
+                                  style: TextStyle(color: Colors.grey),
+                                )
+                              : InkWell(
+                                  onTap: () => _initiateCall(rec),
+                                  borderRadius: BorderRadius.circular(6),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 4,
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(
+                                          Icons.call_rounded,
+                                          size: 15,
+                                          color: Colors.green,
+                                        ),
+                                        const SizedBox(width: 5),
+                                        Text(
+                                          displayContact,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            color: _awashNavy,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ),
-                                const SizedBox(width: 8),
-                                _tickBox(
-                                  label: 'Pa',
-                                  tooltip: 'Term payment paid',
-                                  isTicked: pa,
-                                  color: Colors.green.shade700,
-                                  onTap: () async {
-                                    setState(() => rec.onTickPa(now));
-                                    await _persistCurrentDocument();
-                                  },
-                                ),
-                                const SizedBox(width: 4),
-                                _tickBox(
-                                  label: 'Np',
-                                  tooltip: 'No term payment paid / unpaid',
-                                  isTicked: np,
-                                  color: Colors.red.shade700,
-                                  onTap: () async {
-                                    setState(() => rec.onTickNp(now));
-                                    await _persistCurrentDocument();
-                                  },
-                                ),
-                              ],
-                            ),
-                          ),
-                          DataCell(
-                            displayContact.isEmpty
-                                ? const Text(
-                                    '—',
-                                    style: TextStyle(color: Colors.grey),
-                                  )
-                                : InkWell(
-                                    onTap: () => _initiateCall(rec),
-                                    borderRadius: BorderRadius.circular(6),
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 6,
-                                        vertical: 4,
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          const Icon(
-                                            Icons.call_rounded,
-                                            size: 15,
-                                            color: Colors.green,
-                                          ),
-                                          const SizedBox(width: 5),
-                                          Text(
-                                            displayContact,
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.w700,
-                                              color: _awashNavy,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                          ),
-                        ],
-                      );
+                        ),
+                      ];
+
+                      return DataRow(cells: cells);
                     }).toList(),
                   ),
                 ],
