@@ -1,53 +1,119 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
-  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#002B5C">
   <meta name="description" content="Awash Bank Branch Operations & KPI System">
 
-  <link rel="icon" type="image/png" href="favicon.png"/>
-  <title>Negele Branch</title>
+  <!-- Android / Chrome PWA -->
+  <meta name="mobile-web-app-capable" content="yes">
+
+  <!-- iOS / Safari PWA -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Negele Branch">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+
+  <link rel="icon" type="image/png" href="favicon.png">
   <link rel="manifest" href="manifest.json">
+  <title>Negele Branch</title>
 
   <style>
-    *, *::before, *::after {
-      box-sizing: border-box;
-    }
     html, body {
       margin: 0;
       padding: 0;
-      left: 0;
-      top: 0;
-      position: relative;
       width: 100%;
-      max-width: 100%;
-      height: 100dvh;
-      min-height: 100dvh;
-      max-height: 100dvh;
-      overflow: hidden;
+      height: 100%;
       background-color: #002B5C;
-      -webkit-text-size-adjust: 100%;
+      color: #FFFFFF;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      -webkit-tap-highlight-color: transparent;
     }
-    flt-glass-pane, flutter-view {
-      position: relative !important;
-      left: 0 !important;
-      top: 0 !important;
-      width: 100% !important;
-      max-width: 100% !important;
-      height: 100% !important;
-      min-height: 100% !important;
-      max-height: 100% !important;
+
+    #app-splash {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      background-color: #002B5C;
+      z-index: 1;
+      transition: opacity 0.2s ease;
+    }
+
+    #app-splash.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .splash-title {
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+    }
+
+    .splash-subtitle {
+      font-size: 13px;
+      color: #FFB86C;
+      font-weight: 600;
+    }
+
+    .splash-spinner {
+      width: 28px;
+      height: 28px;
+      border: 3px solid rgba(255, 255, 255, 0.25);
+      border-top-color: #F37021;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
     }
   </style>
 </head>
 <body>
+  <div id="app-splash" aria-hidden="true">
+    <div class="splash-spinner"></div>
+    <div class="splash-title">Awash Bank · Negele Branch</div>
+    <div class="splash-subtitle">Loading KPI &amp; Followup System...</div>
+  </div>
+
+  <script>
+    (function () {
+      const splash = document.getElementById('app-splash');
+      function hideSplash() {
+        if (!splash) return;
+        splash.classList.add('hidden');
+        window.setTimeout(function () {
+          if (splash && splash.parentNode) {
+            splash.parentNode.removeChild(splash);
+          }
+        }, 250);
+      }
+
+      window.addEventListener('flutter-first-frame', hideSplash, { once: true });
+
+      const observer = new MutationObserver(function () {
+        if (document.querySelector('flutter-view, flt-glass-pane')) {
+          observer.disconnect();
+          window.setTimeout(hideSplash, 150);
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+
+      window.setTimeout(hideSplash, 8000);
+    })();
+  </script>
+
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>
