@@ -185,6 +185,28 @@ String? normalizeEthiopianMobile(String? raw) {
   return null;
 }
 
+int calculateTenureYearsFromDates(DateTime start, DateTime end) {
+  final s = DateTime(start.year, start.month, start.day);
+  final e = DateTime(end.year, end.month, end.day);
+  if (!e.isAfter(s)) return 1;
+
+  int years = e.year - s.year;
+  final anniversary = DateTime(s.year + years, s.month, s.day);
+  if (anniversary.isAfter(e)) {
+    years--;
+  }
+
+  // Round to nearest whole year if close (e.g., 2.98y -> 3y) or ceil if partial
+  final totalDays = e.difference(s).inDays;
+  final exactYears = totalDays / 365.2425;
+  final nearest = exactYears.round();
+  if ((exactYears - nearest).abs() < 0.08 && nearest >= 1) {
+    return nearest.clamp(1, 100);
+  }
+  final computed = years < 1 ? 1 : years;
+  return computed.clamp(1, 100);
+}
+
 enum RepaymentFrequency {
   monthly,
   quarterly,
@@ -269,6 +291,7 @@ class LoanFollowupRecord {
   final String borrowerName;
   final double loanAmount;
   final DateTime startingDate;
+  final DateTime endDate;
   final int tenureYears;
   final RepaymentFrequency repaymentMode;
   final double repaymentAmount;
@@ -282,19 +305,28 @@ class LoanFollowupRecord {
     required this.borrowerName,
     required this.loanAmount,
     required this.startingDate,
-    required this.tenureYears,
+    DateTime? endDate,
+    int? tenureYears,
     required this.repaymentMode,
     required this.repaymentAmount,
     this.phoneNumber = '',
     this.paidTermsCount = 0,
     this.forceUnpaidActiveTerm = false,
-  });
+  })  : endDate = endDate ??
+            _addMonths(
+              _dateOnly(startingDate),
+              (tenureYears ?? 1).clamp(1, 100) * 12,
+            ),
+        tenureYears = endDate != null
+            ? calculateTenureYearsFromDates(startingDate, endDate)
+            : (tenureYears ?? 1).clamp(1, 100);
 
   Map<String, dynamic> toJson() => {
         'serialNo': serialNo,
         'borrowerName': borrowerName,
         'loanAmount': loanAmount,
         'startingDate': startingDate.toIso8601String(),
+        'endDate': endDate.toIso8601String(),
         'tenureYears': tenureYears,
         'repaymentMode': repaymentMode.name,
         'repaymentAmount': repaymentAmount,
@@ -311,13 +343,20 @@ class LoanFollowupRecord {
     );
     final rawPhone = (map['phoneNumber'] ?? '').toString();
     final formattedPhone = normalizeEthiopianMobile(rawPhone) ?? '';
+    final start = DateTime.tryParse((map['startingDate'] ?? '').toString()) ??
+        DateTime.now();
+    final parsedEnd = DateTime.tryParse((map['endDate'] ?? '').toString());
+    final parsedTenure = (map['tenureYears'] as num?)?.toInt() ?? 1;
+
     return LoanFollowupRecord(
       serialNo: (map['serialNo'] as num?)?.toInt() ?? 1,
       borrowerName: (map['borrowerName'] ?? '').toString(),
       loanAmount: (map['loanAmount'] as num?)?.toDouble() ?? 0.0,
-      startingDate: DateTime.tryParse((map['startingDate'] ?? '').toString()) ??
-          DateTime.now(),
-      tenureYears: (map['tenureYears'] as num?)?.toInt() ?? 1,
+      startingDate: start,
+      endDate: parsedEnd,
+      tenureYears: parsedEnd != null
+          ? calculateTenureYearsFromDates(start, parsedEnd)
+          : parsedTenure,
       repaymentMode: mode,
       repaymentAmount: (map['repaymentAmount'] as num?)?.toDouble() ?? 0.0,
       phoneNumber: formattedPhone,
@@ -758,7 +797,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       final mappedLoans = _buildRecordsFromRows(tableRows);
       if (mappedLoans.isEmpty) {
         throw Exception(
-          'No borrower loan rows could be extracted from "${file.name}". Please ensure your sheet has borrower rows with name, loan/principal amount, start/disbursement date, tenure, repayment mode/frequency, and repayment/installment amount.',
+          'No borrower loan rows could be extracted from "${file.name}". Please ensure your sheet has borrower rows with name, loan/principal amount, start/disbursement date, end date or tenure, repayment mode/frequency, and repayment/installment amount.',
         );
       }
 
@@ -1074,6 +1113,13 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     'date',
   };
 
+  static const _endDateSynonyms = {
+    'end_date', 'end date', 'ending_date', 'ending date', 'maturity_date',
+    'maturity date', 'expiry_date', 'expiry date', 'expiration_date',
+    'expiration date', 'due_end_date', 'finish_date', 'finish date',
+    'completion_date', 'completion date', 'close_date', 'close date',
+  };
+
   static const _tenureSynonyms = {
     'tenure', 'tenure_years', 'tenure years', 'term', 'loan_term',
     'loan term', 'duration', 'loan_duration', 'period', 'loan_period',
@@ -1145,6 +1191,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           _conceptMatchScore(cell, _borrowerSynonyms),
           _conceptMatchScore(cell, _loanAmountSynonyms),
           _conceptMatchScore(cell, _startDateSynonyms),
+          _conceptMatchScore(cell, _endDateSynonyms),
           _conceptMatchScore(cell, _tenureSynonyms),
           _conceptMatchScore(cell, _repaymentModeSynonyms),
           _conceptMatchScore(cell, _repaymentAmountSynonyms),
@@ -1231,9 +1278,9 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       _startDateSynonyms,
       contentHint: (v) => _parseFlexibleDate(v) != null,
     );
-    final modeCol = pickColumn(
-      _repaymentModeSynonyms,
-      contentHint: (v) => RepaymentFrequency.tryParse(v) != null,
+    final endDateCol = pickColumn(
+      _endDateSynonyms,
+      contentHint: (v) => _parseFlexibleDate(v) != null,
     );
     final tenureCol = pickColumn(
       _tenureSynonyms,
@@ -1243,6 +1290,10 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         final n = double.tryParse(v.replaceAll(RegExp(r'[^0-9.]'), ''));
         return n != null && n > 0 && n <= 50;
       },
+    );
+    final modeCol = pickColumn(
+      _repaymentModeSynonyms,
+      contentHint: (v) => RepaymentFrequency.tryParse(v) != null,
     );
     final loanAmtCol = pickColumn(
       _loanAmountSynonyms,
@@ -1264,6 +1315,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       borrowerCol: borrowerCol,
       loanAmtCol: loanAmtCol,
       startDateCol: startDateCol,
+      endDateCol: endDateCol,
       tenureCol: tenureCol,
       modeCol: modeCol,
       repAmtCol: repAmtCol,
@@ -1294,6 +1346,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     final int borrowerCol;
     final int loanAmtCol;
     final int startDateCol;
+    final int endDateCol;
     final int tenureCol;
     final int modeCol;
     final int repAmtCol;
@@ -1305,6 +1358,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       borrowerCol = mapping.borrowerCol;
       loanAmtCol = mapping.loanAmtCol;
       startDateCol = mapping.startDateCol;
+      endDateCol = mapping.endDateCol;
       tenureCol = mapping.tenureCol;
       modeCol = mapping.modeCol;
       repAmtCol = mapping.repAmtCol;
@@ -1315,6 +1369,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       borrowerCol = 0;
       loanAmtCol = 1;
       startDateCol = 2;
+      endDateCol = -1;
       tenureCol = 3;
       modeCol = 4;
       repAmtCol = 5;
@@ -1356,7 +1411,16 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
 
       final loanAmount = _parseNumber(getCell(loanAmtCol));
       final startDate = _parseFlexibleDate(getCell(startDateCol)) ?? today;
-      final tenureYears = _parseTenureYears(getCell(tenureCol));
+      final parsedEndDate = _parseFlexibleDate(getCell(endDateCol));
+      final parsedTenureYears = _parseTenureYears(getCell(tenureCol));
+      final resolvedEndDate = parsedEndDate ??
+          LoanFollowupRecord._addMonths(
+            LoanFollowupRecord._dateOnly(startDate),
+            parsedTenureYears * 12,
+          );
+      final tenureYears = parsedEndDate != null
+          ? calculateTenureYearsFromDates(startDate, parsedEndDate)
+          : parsedTenureYears;
       final mode = RepaymentFrequency.parse(getCell(modeCol));
       final repaymentAmount = _parseNumber(getCell(repAmtCol));
 
@@ -1370,6 +1434,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           borrowerName: borrower,
           loanAmount: loanAmount,
           startingDate: startDate,
+          endDate: resolvedEndDate,
           tenureYears: tenureYears,
           repaymentMode: mode,
           repaymentAmount: repaymentAmount,
@@ -1554,52 +1619,54 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
             ),
         ],
       ),
-      body: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _buildModeAndPngBar(),
-            const SizedBox(height: 8),
-            if (_loadedFileName != null || _uploadError != null) ...[
-              _buildStatusBanner(),
+      body: SizedBox.expand(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildModeAndPngBar(),
               const SizedBox(height: 8),
-            ],
-            if (_showDashboardView)
-              Expanded(
-                child: SingleChildScrollView(
-                  child: _buildAwashBranchDashboard(
-                    now: now,
-                    total: _records.length,
-                    normal: normalCount,
-                    arrears: arrearsCount,
-                    pass: passCount,
-                    sm: smCount,
-                    npl: nplCount,
+              if (_loadedFileName != null || _uploadError != null) ...[
+                _buildStatusBanner(),
+                const SizedBox(height: 8),
+              ],
+              if (_showDashboardView)
+                Expanded(
+                  child: SingleChildScrollView(
+                    child: _buildAwashBranchDashboard(
+                      now: now,
+                      total: _records.length,
+                      normal: normalCount,
+                      arrears: arrearsCount,
+                      pass: passCount,
+                      sm: smCount,
+                      npl: nplCount,
+                    ),
                   ),
+                )
+              else ...[
+                _buildSummaryChips(
+                  total: _records.length,
+                  normal: normalCount,
+                  arrears: arrearsCount,
+                  pass: passCount,
+                  sm: smCount,
+                  npl: nplCount,
                 ),
-              )
-            else ...[
-              _buildSummaryChips(
-                total: _records.length,
-                normal: normalCount,
-                arrears: arrearsCount,
-                pass: passCount,
-                sm: smCount,
-                npl: nplCount,
-              ),
-              const SizedBox(height: 10),
-              _buildSearchAndFilter(),
-              const SizedBox(height: 10),
-              Expanded(
-                child: _isRestoring
-                    ? const Center(child: CircularProgressIndicator())
-                    : rows.isEmpty
-                        ? _buildEmptyCard()
-                        : _buildScrollableLoanDataTable(rows, now),
-              ),
+                const SizedBox(height: 10),
+                _buildSearchAndFilter(),
+                const SizedBox(height: 10),
+                Expanded(
+                  child: _isRestoring
+                      ? const Center(child: CircularProgressIndicator())
+                      : rows.isEmpty
+                          ? _buildEmptyCard()
+                          : _buildScrollableLoanDataTable(rows, now),
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -1607,6 +1674,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
 
   Widget _buildModeAndPngBar() {
     return Container(
+      width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         color: Colors.white,
@@ -2147,6 +2215,8 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     DateTime now,
   ) {
     return Container(
+      width: double.infinity,
+      clipBehavior: Clip.hardEdge,
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(14),
@@ -2205,6 +2275,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                       DataColumn(label: Text('Borrower Name')),
                       DataColumn(label: Text('Loan Amount')),
                       DataColumn(label: Text('Starting Date')),
+                      DataColumn(label: Text('End Date')),
                       DataColumn(label: Text('Tenure')),
                       DataColumn(label: Text('Repayment Mode')),
                       DataColumn(label: Text('Repayment Amount')),
@@ -2234,6 +2305,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                           ),
                           DataCell(Text(_moneyFormat.format(rec.loanAmount))),
                           DataCell(Text(_dateFormat.format(rec.startingDate))),
+                          DataCell(Text(_dateFormat.format(rec.endDate))),
                           DataCell(
                             Text(
                               '${rec.tenureYears} ${rec.tenureYears == 1 ? 'Year' : 'Years'}',
@@ -2399,6 +2471,7 @@ class _HeaderMapping {
   final int borrowerCol;
   final int loanAmtCol;
   final int startDateCol;
+  final int endDateCol;
   final int tenureCol;
   final int modeCol;
   final int repAmtCol;
@@ -2410,6 +2483,7 @@ class _HeaderMapping {
     required this.borrowerCol,
     required this.loanAmtCol,
     required this.startDateCol,
+    required this.endDateCol,
     required this.tenureCol,
     required this.modeCol,
     required this.repAmtCol,
