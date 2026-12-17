@@ -244,11 +244,11 @@ String formatInterestForDisplay(String? raw) {
       s == '—' ||
       s == '-' ||
       s.toLowerCase() == 'nan' ||
-      s.toLowerCase() == 'null') {
+      s.toLowerCase() == 'null' ||
+      s.toLowerCase() == 'none') {
     return '—';
   }
-  final upper = s.toUpperCase();
-  if (upper == 'IFB') return 'IFB';
+  if (s.toUpperCase() == 'IFB') return 'IFB';
 
   final cleaned = s.replaceAll('%', '').replaceAll(',', '').trim();
   final numVal = double.tryParse(cleaned);
@@ -941,64 +941,64 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     }
 
     setState(() => _isExportingPng = true);
-    final overlay = Overlay.maybeOf(context);
-    if (overlay == null) {
-      setState(() => _isExportingPng = false);
-      return;
-    }
-
-    final captureKey = GlobalKey();
-    final now = DateTime.now();
-    final rows = List<LoanFollowupRecord>.from(_visibleRecords);
-    final safePixelRatio = rows.length > 100 ? 1.5 : 2.5;
-
-    final entry = OverlayEntry(
-      builder: (_) => Positioned(
-        left: -25000,
-        top: -25000,
-        child: Material(
-          color: Colors.white,
-          child: RepaintBoundary(
-            key: captureKey,
-            child: isDashboard
-                ? SizedBox(
-                    width: 960,
-                    height: 640,
-                    child: _buildDashboardContent(
-                      now: now,
-                      total: _records.length,
-                      normal: _records
-                          .where((r) => r.classificationStatus(now) == 'Normal')
-                          .length,
-                      arrears:
-                          _records.where((r) => r.isInArrears(now)).length,
-                      pass: _records
-                          .where((r) => r.classificationStatus(now) == 'Pass')
-                          .length,
-                      sm: _records
-                          .where((r) => r.classificationStatus(now) == 'SM')
-                          .length,
-                      npl: _records
-                          .where((r) => r.classificationStatus(now) == 'NPL')
-                          .length,
-                    ),
-                  )
-                : _buildFullTableCaptureBody(rows: rows, now: now),
-          ),
-        ),
-      ),
-    );
-
-    overlay.insert(entry);
+    OverlayEntry? entry;
 
     try {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final overlay = Overlay.maybeOf(context);
+      if (overlay == null) {
+        throw Exception('Overlay is not available for PNG export.');
+      }
+
+      final captureKey = GlobalKey();
+      final now = DateTime.now();
+      final rows = List<LoanFollowupRecord>.from(_visibleRecords);
+      final safePixelRatio = isDashboard ? 2.0 : (rows.length > 40 ? 1.25 : 1.5);
+
+      entry = OverlayEntry(
+        builder: (_) => Positioned(
+          left: -30000,
+          top: -30000,
+          child: Material(
+            color: Colors.white,
+            child: RepaintBoundary(
+              key: captureKey,
+              child: isDashboard
+                  ? SizedBox(
+                      width: 960,
+                      height: 640,
+                      child: _buildDashboardContent(
+                        now: now,
+                        total: _records.length,
+                        normal: _records
+                            .where((r) => r.classificationStatus(now) == 'Normal')
+                            .length,
+                        arrears:
+                            _records.where((r) => r.isInArrears(now)).length,
+                        pass: _records
+                            .where((r) => r.classificationStatus(now) == 'Pass')
+                            .length,
+                        sm: _records
+                            .where((r) => r.classificationStatus(now) == 'SM')
+                            .length,
+                        npl: _records
+                            .where((r) => r.classificationStatus(now) == 'NPL')
+                            .length,
+                      ),
+                    )
+                  : _buildFullTableCaptureBody(rows: rows, now: now),
+            ),
+          ),
+        ),
+      );
+
+      overlay.insert(entry);
+      await Future<void>.delayed(const Duration(milliseconds: 80));
       await WidgetsBinding.instance.endOfFrame;
 
       final boundary = captureKey.currentContext?.findRenderObject()
           as RenderRepaintBoundary?;
       if (boundary == null) {
-        throw Exception('Could not prepare full view for PNG export.');
+        throw Exception('Could not render view for PNG export.');
       }
 
       final ui.Image image = await boundary.toImage(pixelRatio: safePixelRatio);
@@ -1022,8 +1022,8 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           behavior: SnackBarBehavior.floating,
           content: Text(
             downloaded
-                ? 'Saved $stampedName (${(pngBytes.lengthInBytes / 1024).toStringAsFixed(0)} KB) to your device.'
-                : 'Exported $stampedName (${(pngBytes.lengthInBytes / 1024).toStringAsFixed(0)} KB).',
+                ? 'Saved $stampedName (${(pngBytes.lengthInBytes / 1024).toStringAsFixed(0)} KB).'
+                : 'Prepared $stampedName (${(pngBytes.lengthInBytes / 1024).toStringAsFixed(0)} KB).',
             style: const TextStyle(color: Colors.white),
           ),
         ),
@@ -1035,13 +1035,15 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           backgroundColor: Colors.red.shade700,
           behavior: SnackBarBehavior.floating,
           content: Text(
-            e.toString().replaceFirst('Exception: ', ''),
+            'PNG export skipped safely: ${e.toString().replaceFirst('Exception: ', '')}',
             style: const TextStyle(color: Colors.white),
           ),
         ),
       );
     } finally {
-      entry.remove();
+      try {
+        entry?.remove();
+      } catch (_) {}
       if (mounted) {
         setState(() => _isExportingPng = false);
       }
@@ -1612,7 +1614,10 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     final startDateCol = pickExactOrNamedColumn(_startDateSynonyms);
     final endDateCol = pickExactOrNamedColumn(_endDateSynonyms);
     final modeCol = pickExactOrNamedColumn(_repaymentModeSynonyms);
-    final interestCol = pickExactOrNamedColumn(_interestSynonyms);
+    final interestCol = pickExactOrNamedColumn(
+      _interestSynonyms,
+      fallbackIdx: headerRow.length > 7 ? 7 : null,
+    );
     final outstandingCol = pickExactOrNamedColumn(_outstandingBalanceSynonyms);
     final arrearsCol = pickExactOrNamedColumn(_arrearsAmountSynonyms);
     final contactCol = pickExactOrNamedColumn(
@@ -1685,9 +1690,9 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       startDateCol = 3;
       endDateCol = 4;
       modeCol = 5;
-      interestCol = 6;
-      outstandingCol = 7;
-      arrearsCol = 8;
+      interestCol = 7;
+      outstandingCol = 8;
+      arrearsCol = 9;
       contactCol = 11;
     }
 
@@ -1728,7 +1733,30 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
             12,
           );
       final mode = RepaymentFrequency.parse(getCell(modeCol));
-      final interestFormatted = formatInterestForDisplay(getCell(interestCol));
+
+      String rawInterestCell = getCell(interestCol).trim();
+      if (formatInterestForDisplay(rawInterestCell) == '—') {
+        for (int c = 0; c < row.length; c++) {
+          if (c == accountCol ||
+              c == borrowerCol ||
+              c == loanAmtCol ||
+              c == startDateCol ||
+              c == endDateCol ||
+              c == modeCol ||
+              c == outstandingCol ||
+              c == arrearsCol ||
+              c == contactCol) {
+            continue;
+          }
+          final cand = row[c].trim();
+          if (cand.toUpperCase() == 'IFB' ||
+              parseAnnualInterestRateFraction(cand) != null) {
+            rawInterestCell = cand;
+            break;
+          }
+        }
+      }
+      final interestFormatted = formatInterestForDisplay(rawInterestCell);
 
       final outstandingBalance = _parseNumber(getCell(outstandingCol));
       final arrearsAmount = _parseNumber(getCell(arrearsCol));
@@ -2737,7 +2765,10 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                     ),
                   ),
                   DataCell(
-                    Text(rec.interestText.isEmpty ? '—' : rec.interestText),
+                    Text(
+                      formatInterestForDisplay(rec.interestText),
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
                   ),
                   DataCell(Text(_moneyFormat.format(rec.outstandingBalance))),
                   if (_showCalculatedInterest)
