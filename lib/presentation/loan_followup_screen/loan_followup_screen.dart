@@ -160,29 +160,30 @@ class _LoanPersistenceStore {
   }
 }
 
-/// Preserves exact string formatting from the uploaded document, including
-/// leading zeros (e.g., "011770113021600" or "0911223344").
 String preserveLeadingZeros(String? raw) {
   if (raw == null) return '';
   final trimmed = raw.trim();
-  if (trimmed.isEmpty) return '';
-  final scientific = RegExp(r'^[0-9]+(?:\.[0-9]+)?[eE][+-]?[0-9]+$');
+  if (trimmed.isEmpty || trimmed == '—' || trimmed.toLowerCase() == 'nan') {
+    return '';
+  }
+  final scientific = RegExp(r'^[+-]?[0-9]+(?:\.[0-9]+)?[eE][+-]?[0-9]+$');
   if (scientific.hasMatch(trimmed)) {
     final parsed = double.tryParse(trimmed);
-    if (parsed != null && parsed == parsed.truncateToDouble()) {
-      return parsed.toInt().toString();
+    if (parsed != null) {
+      if (parsed == parsed.truncateToDouble()) {
+        return parsed.toInt().toString();
+      }
+      return parsed.toString();
     }
   }
   return trimmed;
 }
 
-/// Normalizes Ethiopian mobile numbers to +2519XXXXXXXX / +2517XXXXXXXX,
-/// or returns null if the value is not a standard 9-digit ET mobile.
 String? normalizeEthiopianMobile(String? raw) {
-  if (raw == null) return null;
   final preserved = preserveLeadingZeros(raw);
-  if (preserved.isEmpty) return null;
-  if (RegExp(r'[A-Za-z]').hasMatch(preserved)) return null;
+  if (preserved.isEmpty || RegExp(r'[A-Za-z]').hasMatch(preserved)) {
+    return null;
+  }
 
   String digits = preserved.replaceAll(RegExp(r'[^0-9]'), '');
   if (digits.isEmpty) return null;
@@ -201,35 +202,12 @@ String? normalizeEthiopianMobile(String? raw) {
   return null;
 }
 
-/// Returns a display-safe contact string: normalized +251 mobile if matched,
-/// otherwise the original leading-zero-preserved string.
 String formatContactForDisplay(String? raw) {
   final preserved = preserveLeadingZeros(raw);
   if (preserved.isEmpty) return '';
   return normalizeEthiopianMobile(preserved) ?? preserved;
 }
 
-bool _looksLikePhoneNumber(String raw) {
-  final s = preserveLeadingZeros(raw);
-  if (s.isEmpty || RegExp(r'[A-Za-z]').hasMatch(s)) return false;
-  if (normalizeEthiopianMobile(s) != null) return true;
-  final digitsOnly = s.replaceAll(RegExp(r'[^0-9]'), '');
-  if (digitsOnly.length >= 7 && digitsOnly.length <= 15) {
-    final hasPhonePunctuation = s.startsWith('+') ||
-        s.startsWith('0') ||
-        s.contains('-') ||
-        s.contains(' ');
-    if (hasPhonePunctuation ||
-        digitsOnly.length == 9 ||
-        digitsOnly.length == 10 ||
-        digitsOnly.length == 12) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/// Parses an annual interest rate from strings like "14%", "20.75", "8", or "0.14".
 double? parseAnnualInterestRateFraction(String? raw) {
   if (raw == null) return null;
   final s = raw.trim();
@@ -238,12 +216,8 @@ double? parseAnnualInterestRateFraction(String? raw) {
   final numVal = double.tryParse(s.replaceAll(RegExp(r'[^0-9.\-]'), ''));
   if (numVal == null || numVal < 0) return null;
 
-  if (s.contains('%')) {
-    return numVal / 100.0;
-  }
-  if (numVal > 0 && numVal < 1.0) {
-    return numVal;
-  }
+  if (s.contains('%')) return numVal / 100.0;
+  if (numVal > 0 && numVal < 1.0) return numVal;
   return numVal / 100.0;
 }
 
@@ -300,12 +274,8 @@ TenureDifference calculateTenureMinusDates(DateTime start, DateTime end) {
   }
 
   final parts = <String>[];
-  if (years > 0) {
-    parts.add('$years ${years == 1 ? 'Year' : 'Years'}');
-  }
-  if (months > 0) {
-    parts.add('$months ${months == 1 ? 'Month' : 'Months'}');
-  }
+  if (years > 0) parts.add('$years ${years == 1 ? 'Year' : 'Years'}');
+  if (months > 0) parts.add('$months ${months == 1 ? 'Month' : 'Months'}');
   if (days > 0 || parts.isEmpty) {
     parts.add('$days ${days == 1 ? 'Day' : 'Days'}');
   }
@@ -353,23 +323,18 @@ enum RepaymentFrequency {
   static RepaymentFrequency? tryParse(String? raw) {
     final cleaned = (raw ?? '').trim().toLowerCase();
     if (cleaned.isEmpty) return null;
-
     final compact = cleaned.replaceAll(RegExp(r'[^a-z0-9]'), '');
     if (compact.contains('quarter') ||
         compact == 'q' ||
         compact == '3m' ||
-        compact == '90d' ||
-        compact == 'quarterly') {
+        compact == '90d') {
       return RepaymentFrequency.quarterly;
     }
     if (compact.contains('semi') ||
         compact.contains('half') ||
         compact == '6m' ||
         compact == '180d' ||
-        compact == 'semiannually' ||
-        compact == 'semiannual' ||
-        compact == 'biannual' ||
-        compact == 'biannually') {
+        compact.contains('biannual')) {
       return RepaymentFrequency.semiannually;
     }
     if (compact.contains('annual') ||
@@ -377,24 +342,20 @@ enum RepaymentFrequency {
         compact == 'y' ||
         compact == 'a' ||
         compact == '12m' ||
-        compact == '365d' ||
-        compact == 'annually' ||
-        compact == 'yearly') {
+        compact == '365d') {
       return RepaymentFrequency.annually;
     }
     if (compact.contains('month') ||
         compact == 'm' ||
         compact == '1m' ||
-        compact == '30d' ||
-        compact == 'monthly') {
+        compact == '30d') {
       return RepaymentFrequency.monthly;
     }
     return null;
   }
 
-  static RepaymentFrequency parse(String? raw) {
-    return tryParse(raw) ?? RepaymentFrequency.monthly;
-  }
+  static RepaymentFrequency parse(String? raw) =>
+      tryParse(raw) ?? RepaymentFrequency.monthly;
 }
 
 class LoanFollowupRecord {
@@ -432,9 +393,7 @@ class LoanFollowupRecord {
         contactText = formatContactForDisplay(contactText);
 
   TenureDifference get tenure => calculateTenureMinusDates(startingDate, endDate);
-
   String get tenureLabel => tenure.label;
-
   double? get annualRateFraction => parseAnnualInterestRateFraction(interestText);
 
   double calculatedInterestOnOutstanding(DateTime referenceDate) {
@@ -448,8 +407,7 @@ class LoanFollowupRecord {
 
     if (!effectiveEnd.isAfter(start)) return 0.0;
     final elapsedDays = effectiveEnd.difference(start).inDays;
-    final yearFraction = elapsedDays / 365.0;
-    return outstandingBalance * rate * yearFraction;
+    return outstandingBalance * rate * (elapsedDays / 365.0);
   }
 
   double annualizedInterestOnOutstanding() {
@@ -546,9 +504,7 @@ class LoanFollowupRecord {
 
     while (step <= 1200) {
       final candidate = _addMonths(start, step * stepMonths);
-      if (!candidate.isBefore(end)) {
-        break;
-      }
+      if (!candidate.isBefore(end)) break;
       dates.add(candidate);
       step++;
     }
@@ -595,9 +551,7 @@ class LoanFollowupRecord {
 
   DateTime activeDueDate(DateTime referenceDate) {
     final unpaid = unpaidDueDates(referenceDate);
-    if (unpaid.isNotEmpty) {
-      return unpaid.first;
-    }
+    if (unpaid.isNotEmpty) return unpaid.first;
     final nextTerm = (paidTermsCount + 1).clamp(1, totalPeriodsInTenure);
     return dueDateForTerm(nextTerm);
   }
@@ -610,19 +564,11 @@ class LoanFollowupRecord {
 
   String classificationStatus(DateTime referenceDate) {
     final unpaid = unpaidDueDates(referenceDate);
-    if (unpaid.isEmpty) {
-      return 'Normal';
-    }
+    if (unpaid.isEmpty) return 'Normal';
     final deltaDays = daysDeltaFromDueDate(referenceDate);
-    if (deltaDays <= 0) {
-      return 'Normal';
-    }
-    if (deltaDays <= 30) {
-      return 'Pass';
-    }
-    if (deltaDays <= 90) {
-      return 'SM';
-    }
+    if (deltaDays <= 0) return 'Normal';
+    if (deltaDays <= 30) return 'Pass';
+    if (deltaDays <= 90) return 'SM';
     return 'NPL';
   }
 
@@ -635,18 +581,14 @@ class LoanFollowupRecord {
   bool paTicked(DateTime referenceDate) {
     if (noPaymentRecorded) return false;
     final dueUpToToday = _allDueDatesUpTo(referenceDate).length;
-    if (dueUpToToday > 0) {
-      return paidTermsCount >= dueUpToToday;
-    }
+    if (dueUpToToday > 0) return paidTermsCount >= dueUpToToday;
     return paidTermsCount > 0;
   }
 
   bool npTicked(DateTime referenceDate) {
     if (noPaymentRecorded) return true;
     final dueUpToToday = _allDueDatesUpTo(referenceDate).length;
-    if (dueUpToToday > 0) {
-      return paidTermsCount < dueUpToToday;
-    }
+    if (dueUpToToday > 0) return paidTermsCount < dueUpToToday;
     return false;
   }
 
@@ -668,9 +610,6 @@ class LoanFollowupRecord {
     noPaymentRecorded = true;
   }
 
-  /// Shows only the number of days (no year):
-  /// - Passed / overdue schedule date -> red text ("X days over")
-  /// - Upcoming / in-front schedule date -> green text ("X days left")
   String overLeftDateColumnText(DateTime referenceDate) {
     final delta = daysDeltaFromDueDate(referenceDate);
     if (delta > 0) {
@@ -701,8 +640,6 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   static const Color _awashSurface = Color(0xFFF4F7FB);
 
   final List<LoanFollowupRecord> _records = [];
-  final GlobalKey _fullTableCaptureKey = GlobalKey();
-  final GlobalKey _dashboardCaptureKey = GlobalKey();
 
   String _selectedFilter = 'All';
   String _searchText = '';
@@ -923,26 +860,91 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       web.document.body?.appendChild(anchor);
       anchor.click();
       anchor.remove();
-      web.URL.revokeObjectURL(url);
+
+      Future<void>.delayed(const Duration(seconds: 5), () {
+        try {
+          web.URL.revokeObjectURL(url);
+        } catch (_) {}
+      });
       return true;
     } catch (_) {
       return false;
     }
   }
 
-  Future<void> _captureWidgetAsPng(
-    GlobalKey boundaryKey, {
+  Future<void> _exportFullOffscreenPng({
+    required bool isDashboard,
     required String baseFileName,
   }) async {
     if (_isExportingPng) return;
+    if (_records.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Upload a loan sheet first before exporting PNG.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
     setState(() => _isExportingPng = true);
+    final overlay = Overlay.maybeOf(context);
+    if (overlay == null) {
+      setState(() => _isExportingPng = false);
+      return;
+    }
+
+    final captureKey = GlobalKey();
+    final now = DateTime.now();
+    final rows = _visibleRecords;
+
+    final entry = OverlayEntry(
+      builder: (_) => Positioned(
+        left: -20000,
+        top: -20000,
+        child: Material(
+          color: Colors.white,
+          child: RepaintBoundary(
+            key: captureKey,
+            child: isDashboard
+                ? SizedBox(
+                    width: 960,
+                    height: 640,
+                    child: _buildDashboardContent(
+                      now: now,
+                      total: _records.length,
+                      normal: _records
+                          .where((r) => r.classificationStatus(now) == 'Normal')
+                          .length,
+                      arrears:
+                          _records.where((r) => r.isInArrears(now)).length,
+                      pass: _records
+                          .where((r) => r.classificationStatus(now) == 'Pass')
+                          .length,
+                      sm: _records
+                          .where((r) => r.classificationStatus(now) == 'SM')
+                          .length,
+                      npl: _records
+                          .where((r) => r.classificationStatus(now) == 'NPL')
+                          .length,
+                    ),
+                  )
+                : _buildFullTableCaptureBody(rows: rows, now: now),
+          ),
+        ),
+      ),
+    );
+
+    overlay.insert(entry);
 
     try {
+      await Future<void>.delayed(const Duration(milliseconds: 60));
       await WidgetsBinding.instance.endOfFrame;
-      final boundary = boundaryKey.currentContext?.findRenderObject()
+
+      final boundary = captureKey.currentContext?.findRenderObject()
           as RenderRepaintBoundary?;
       if (boundary == null) {
-        throw Exception('Unable to capture view for PNG export.');
+        throw Exception('Could not prepare full view for PNG export.');
       }
 
       final ui.Image image = await boundary.toImage(pixelRatio: 3.0);
@@ -951,17 +953,13 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       image.dispose();
 
       if (byteData == null) {
-        throw Exception('Failed to encode high-quality PNG image.');
+        throw Exception('Could not encode PNG image.');
       }
 
       final Uint8List pngBytes = byteData.buffer.asUint8List();
       final stampedName =
-          '${baseFileName}_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.png';
-
+          '${baseFileName}_${DateFormat('yyyyMMdd_HHmm').format(now)}.png';
       final downloaded = _triggerWebPngDownload(pngBytes, stampedName);
-      if (!downloaded) {
-        await Clipboard.setData(ClipboardData(text: stampedName));
-      }
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -970,8 +968,8 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           behavior: SnackBarBehavior.floating,
           content: Text(
             downloaded
-                ? 'Downloaded $stampedName (${pngBytes.lengthInBytes ~/ 1024} KB) to your device Downloads folder.'
-                : 'PNG ready (${pngBytes.lengthInBytes ~/ 1024} KB): $stampedName',
+                ? 'Saved $stampedName (${(pngBytes.lengthInBytes / 1024).toStringAsFixed(0)} KB) to your device.'
+                : 'Exported $stampedName (${(pngBytes.lengthInBytes / 1024).toStringAsFixed(0)} KB).',
             style: const TextStyle(color: Colors.white),
           ),
         ),
@@ -989,6 +987,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         ),
       );
     } finally {
+      entry.remove();
       if (mounted) {
         setState(() => _isExportingPng = false);
       }
@@ -1029,9 +1028,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       }
 
       if (bytes == null || bytes.isEmpty) {
-        throw Exception(
-          'Unable to read file content. Please verify the file and try again.',
-        );
+        throw Exception('Unable to read file content.');
       }
 
       if (bytes.length > _maxUploadBytes) {
@@ -1051,7 +1048,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       final mappedLoans = _buildRecordsFromRows(tableRows);
       if (mappedLoans.isEmpty) {
         throw Exception(
-          'No borrower loan rows could be extracted from "${file.name}". Please ensure your sheet includes Account Number, Borrower Name, Loan Amount, Starting Date, End Date, Mode of Repayment, Interest, Outstanding Balance, Arrears/Repayment Amount, and Contact.',
+          'No borrower loan rows could be extracted from "${file.name}".',
         );
       }
 
@@ -1124,9 +1121,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     final delimited = _parseDelimitedText(decoded);
     if (delimited.length >= 2) return delimited;
 
-    throw Exception(
-      'Could not read .$ext file. Please export or save your sheet as .xlsx or .csv and try again.',
-    );
+    throw Exception('Could not read .$ext file.');
   }
 
   List<String> _extractSharedStrings(String xmlText) {
@@ -1244,9 +1239,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         ).trim();
         cells.add(text);
       }
-      if (cells.any((c) => c.isNotEmpty)) {
-        rowsOut.add(cells);
-      }
+      if (cells.any((c) => c.isNotEmpty)) rowsOut.add(cells);
     }
     return rowsOut;
   }
@@ -1339,108 +1332,70 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   }
 
   static const _accountNumberSynonyms = {
-    'account_number',
     'account number',
-    'account_no',
     'account no',
-    'acct_number',
     'acct number',
-    'acct_no',
     'acct no',
-    'loan_account',
     'loan account',
     'account',
     'acct',
-    'acc_no',
     'acc no',
   };
 
   static const _borrowerSynonyms = {
-    'borrower',
-    'borrower_name',
     'borrower name',
-    'client',
-    'client_name',
+    'borrower',
     'client name',
-    'customer',
-    'customer_name',
+    'client',
     'customer name',
+    'customer',
+    'member name',
     'member',
-    'member_name',
-    'account_holder',
     'account holder',
     'holder',
-    'holder_name',
+    'applicant name',
     'applicant',
-    'applicant_name',
     'debtor',
-    'full_name',
     'full name',
     'name',
   };
 
   static const _loanAmountSynonyms = {
-    'loan_amount',
     'loan amount',
     'loan',
-    'principal',
-    'principal_amount',
     'principal amount',
-    'disbursed_amount',
+    'principal',
     'disbursed amount',
-    'disbursement_amount',
-    'facility_amount',
+    'disbursement amount',
     'facility amount',
-    'sanctioned_amount',
     'sanctioned amount',
+    'advance amount',
     'advance',
-    'advance_amount',
-    'loan_size',
     'amount',
   };
 
   static const _startDateSynonyms = {
-    'starting_date',
     'starting date',
-    'start_date',
     'start date',
-    'disbursement_date',
     'disbursement date',
-    'disbursed_date',
     'disbursed date',
-    'value_date',
     'value date',
-    'effective_date',
     'effective date',
-    'commencement_date',
     'commencement date',
-    'loan_date',
     'loan date',
-    'grant_date',
     'grant date',
-    'opening_date',
     'opening date',
-    'date',
   };
 
   static const _endDateSynonyms = {
-    'end_date',
     'end date',
-    'ending_date',
     'ending date',
-    'due_date',
     'due date',
-    'maturity_date',
     'maturity date',
-    'expiry_date',
     'expiry date',
-    'expiration_date',
     'expiration date',
-    'finish_date',
     'finish date',
-    'completion_date',
     'completion date',
-    'close_date',
     'close date',
     'end',
     'maturity',
@@ -1448,35 +1403,23 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   };
 
   static const _repaymentModeSynonyms = {
-    'mode_of_repayment',
     'mode of repayment',
-    'repayment_mode',
     'repayment mode',
-    'payment_mode',
     'payment mode',
-    'repayment_frequency',
     'repayment frequency',
-    'payment_frequency',
     'payment frequency',
     'frequency',
-    'installment_mode',
     'installment mode',
-    'installment_frequency',
     'installment frequency',
     'schedule',
-    'repayment_schedule',
+    'repayment schedule',
     'cycle',
-    'billing_cycle',
     'mode',
   };
 
   static const _interestSynonyms = {
     'interest',
-    'interest_rate',
     'interest rate',
-    'interest_pct',
-    'interest (%)',
-    'int_rate',
     'int rate',
     'int',
     'rate',
@@ -1485,59 +1428,42 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   };
 
   static const _outstandingBalanceSynonyms = {
-    'outstanding_balance',
     'outstanding balance',
     'outstanding',
-    'balance',
-    'remaining_balance',
     'remaining balance',
-    'loan_balance',
     'loan balance',
-    'current_balance',
     'current balance',
+    'balance',
   };
 
   static const _arrearsAmountSynonyms = {
-    'arrears_amount',
     'arrears amount',
     'arrears',
-    'repayment_amount',
     'repayment amount',
     'repayment',
-    'installment_amount',
     'installment amount',
     'installment',
+    'instalment amount',
     'instalment',
-    'instalment_amount',
     'emi',
-    'periodic_payment',
     'periodic payment',
-    'payment_amount',
     'payment amount',
-    'due_amount',
     'due amount',
   };
 
   static const _contactSynonyms = {
     'contact',
-    'contact_number',
     'contact number',
-    'contact_no',
     'contact no',
-    'phone',
-    'phone_number',
     'phone number',
-    'phone_no',
     'phone no',
-    'mobile',
-    'mobile_number',
+    'phone',
     'mobile number',
-    'mobile_no',
     'mobile no',
-    'tel',
+    'mobile',
     'telephone',
+    'tel',
     'cell',
-    'cell_phone',
     'whatsapp',
   };
 
@@ -1560,15 +1486,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       if (compactNorm == compactSyn) return 95;
       if (syn.length >= 4 && norm.contains(syn)) return 75;
     }
-
-    final words = norm.split(' ').toSet();
-    int overlap = 0;
-    for (final syn in synonyms) {
-      for (final sw in syn.split(' ')) {
-        if (sw.length >= 3 && words.contains(sw)) overlap++;
-      }
-    }
-    return overlap * 20;
+    return 0;
   }
 
   _HeaderMapping? _detectHeaderAndMapping(List<List<String>> rows) {
@@ -1592,9 +1510,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           _conceptMatchScore(cell, _arrearsAmountSynonyms),
           _conceptMatchScore(cell, _contactSynonyms),
         ]..sort();
-        if (scores.last >= 75) {
-          rowScore += scores.last;
-        }
+        if (scores.last >= 75) rowScore += scores.last;
       }
       if (rowScore > bestTotalScore) {
         bestTotalScore = rowScore;
@@ -1602,48 +1518,25 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       }
     }
 
-    if (bestTotalScore < 75) {
-      return null;
-    }
+    if (bestTotalScore < 75) return null;
 
     final headerRow = rows[bestRowIdx];
-    final dataRows = rows.sublist(bestRowIdx + 1);
     final usedCols = <int>{};
 
-    int pickColumn(
-      Set<String> synonyms, {
-      int? fallbackIdx,
-      bool Function(String val)? contentHint,
-      int minHeaderScore = 20,
-    }) {
+    int pickExactOrNamedColumn(Set<String> synonyms, {int? fallbackIdx}) {
       int bestCol = -1;
       int bestScore = 0;
 
       for (int c = 0; c < headerRow.length; c++) {
         if (usedCols.contains(c)) continue;
-        int score = _conceptMatchScore(headerRow[c], synonyms);
-
-        if (score == 0 && contentHint != null && dataRows.isNotEmpty) {
-          int matches = 0;
-          int nonEmpty = 0;
-          for (final dr in dataRows.take(10)) {
-            if (c < dr.length && dr[c].trim().isNotEmpty) {
-              nonEmpty++;
-              if (contentHint(dr[c].trim())) matches++;
-            }
-          }
-          if (nonEmpty > 0 && matches / nonEmpty >= 0.6) {
-            score = 35;
-          }
-        }
-
+        final score = _conceptMatchScore(headerRow[c], synonyms);
         if (score > bestScore) {
           bestScore = score;
           bestCol = c;
         }
       }
 
-      if (bestCol >= 0 && bestScore >= minHeaderScore) {
+      if (bestCol >= 0 && bestScore >= 75) {
         usedCols.add(bestCol);
         return bestCol;
       }
@@ -1659,50 +1552,16 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       return -1;
     }
 
-    final accountCol = pickColumn(
-      _accountNumberSynonyms,
-      contentHint: (v) =>
-          RegExp(r'^[0-9]{4,}$').hasMatch(v.replaceAll(RegExp(r'[\s\-]'), '')) &&
-          _parseFlexibleDate(v) == null &&
-          !_looksLikePhoneNumber(v),
-    );
-    final borrowerCol = pickColumn(
-      _borrowerSynonyms,
-      contentHint: (v) =>
-          RegExp(r'[A-Za-z]').hasMatch(v) &&
-          _parseFlexibleDate(v) == null &&
-          RepaymentFrequency.tryParse(v) == null,
-    );
-    final loanAmtCol = pickColumn(
-      _loanAmountSynonyms,
-      contentHint: (v) => _parseNumber(v) > 0,
-    );
-    final startDateCol = pickColumn(
-      _startDateSynonyms,
-      contentHint: (v) => _parseFlexibleDate(v) != null,
-    );
-    final endDateCol = pickColumn(
-      _endDateSynonyms,
-      contentHint: (v) => _parseFlexibleDate(v) != null,
-    );
-    final modeCol = pickColumn(
-      _repaymentModeSynonyms,
-      contentHint: (v) => RepaymentFrequency.tryParse(v) != null,
-    );
-    final interestCol = pickColumn(_interestSynonyms);
-    final outstandingCol = pickColumn(
-      _outstandingBalanceSynonyms,
-      contentHint: (v) => _parseNumber(v) > 0,
-    );
-    final arrearsCol = pickColumn(
-      _arrearsAmountSynonyms,
-      contentHint: (v) => _parseNumber(v) > 0,
-    );
-    final contactCol = pickColumn(
-      _contactSynonyms,
-      contentHint: _looksLikePhoneNumber,
-      minHeaderScore: 20,
-    );
+    final accountCol = pickExactOrNamedColumn(_accountNumberSynonyms);
+    final borrowerCol = pickExactOrNamedColumn(_borrowerSynonyms);
+    final loanAmtCol = pickExactOrNamedColumn(_loanAmountSynonyms);
+    final startDateCol = pickExactOrNamedColumn(_startDateSynonyms);
+    final endDateCol = pickExactOrNamedColumn(_endDateSynonyms);
+    final modeCol = pickExactOrNamedColumn(_repaymentModeSynonyms);
+    final interestCol = pickExactOrNamedColumn(_interestSynonyms);
+    final outstandingCol = pickExactOrNamedColumn(_outstandingBalanceSynonyms);
+    final arrearsCol = pickExactOrNamedColumn(_arrearsAmountSynonyms);
+    final contactCol = pickExactOrNamedColumn(_contactSynonyms);
 
     return _HeaderMapping(
       headerRowIndex: bestRowIdx,
@@ -1772,7 +1631,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       interestCol = 6;
       outstandingCol = 7;
       arrearsCol = 8;
-      contactCol = 9;
+      contactCol = 11;
     }
 
     final today = DateTime.now();
@@ -1794,14 +1653,12 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           }
           if (_parseFlexibleDate(t) != null) continue;
           if (RepaymentFrequency.tryParse(t) != null) continue;
-          if (_looksLikePhoneNumber(t)) continue;
           if (RegExp(r'[A-Za-z]').hasMatch(t)) {
             borrower = t;
             break;
           }
         }
       }
-
       if (borrower.isEmpty) continue;
 
       final accountNo = preserveLeadingZeros(getCell(accountCol));
@@ -1855,39 +1712,71 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   }
 
   double _parseNumber(String raw) {
-    final cleaned = raw.replaceAll(RegExp(r'[^0-9.\-]'), '');
+    final s = raw.trim();
+    if (s.isEmpty || s == '—' || s == '-') return 0.0;
+    final sci = RegExp(r'^[+-]?[0-9]+(?:\.[0-9]+)?[eE][+-]?[0-9]+$');
+    if (sci.hasMatch(s)) {
+      return double.tryParse(s) ?? 0.0;
+    }
+    final cleaned = s.replaceAll(RegExp(r'[^0-9.\-]'), '');
     return double.tryParse(cleaned) ?? 0.0;
   }
 
-  /// Parses dd/MM/yyyy first (and common variants + Excel serial numbers).
   DateTime? _parseFlexibleDate(String raw) {
     final s = raw.trim();
     if (s.isEmpty) return null;
 
+    // 1. Excel serial date numbers (e.g., 45307.0 -> 2024-01-16, 54439.0 -> 2049-01-16).
     final numeric = double.tryParse(s);
-    if (numeric != null && numeric > 20000 && numeric < 80000) {
+    if (numeric != null && numeric >= 20000 && numeric <= 80000) {
       final epoch = DateTime(1899, 12, 30);
       final dt = epoch.add(Duration(days: numeric.floor()));
       return DateTime(dt.year, dt.month, dt.day);
     }
 
+    // 2. Slash-separated dates: handles MM/dd/yyyy, M/d/yyyy, and unambiguous dd/MM/yyyy
+    // (such as "01/27/2026", "12/1/2016", or "25/04/2024").
+    final slashMatch =
+        RegExp(r'^(\d{1,2})\s*/\s*(\d{1,2})\s*/\s*(\d{4})$').firstMatch(s);
+    if (slashMatch != null) {
+      final first = int.tryParse(slashMatch.group(1)!);
+      final second = int.tryParse(slashMatch.group(2)!);
+      final year = int.tryParse(slashMatch.group(3)!);
+
+      if (first != null && second != null && year != null) {
+        int? month;
+        int? day;
+
+        if (first >= 1 && first <= 12 && second >= 1 && second <= 12) {
+          month = first;
+          day = second;
+        } else if (first >= 1 && first <= 12 && second > 12) {
+          month = first;
+          day = second;
+        } else if (first > 12 && second >= 1 && second <= 12) {
+          day = first;
+          month = second;
+        }
+
+        if (month != null && day != null) {
+          final maxDay = DateTime(year, month + 1, 0).day;
+          if (day >= 1 && day <= maxDay) {
+            return DateTime(year, month, day);
+          }
+        }
+      }
+    }
+
+    // 3. Other common date formats.
     final patterns = [
-      'dd/MM/yyyy',
-      'd/M/yyyy',
-      'd/MM/yyyy',
-      'dd/M/yyyy',
+      'yyyy-MM-dd',
+      'yyyy/MM/dd',
+      'MM-dd-yyyy',
+      'M-d-yyyy',
       'dd-MM-yyyy',
       'd-M-yyyy',
       'dd.MM.yyyy',
       'd.M.yyyy',
-      'yyyy-MM-dd',
-      'yyyy/MM/dd',
-      'MM/dd/yyyy',
-      'M/d/yyyy',
-      'M/dd/yyyy',
-      'MM/d/yyyy',
-      'MM-dd-yyyy',
-      'M-d-yyyy',
       'dd-MMM-yyyy',
       'd-MMM-yyyy',
       'MMM dd, yyyy',
@@ -1943,7 +1832,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       appBar: AppBar(
         backgroundColor: _awashNavy,
         foregroundColor: Colors.white,
-        toolbarHeight: 48,
+        toolbarHeight: 46,
         title: Row(
           children: [
             const Text(
@@ -1996,19 +1885,19 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       ),
       body: SizedBox.expand(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+          padding: const EdgeInsets.fromLTRB(6, 4, 6, 6),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _buildCompactTopRow(),
               if (_loadedFileName != null || _uploadError != null) ...[
-                const SizedBox(height: 5),
+                const SizedBox(height: 4),
                 _buildStatusBanner(),
               ],
-              const SizedBox(height: 5),
+              const SizedBox(height: 4),
               if (_showDashboardView)
                 Expanded(
-                  child: _buildAwashBranchDashboard(
+                  child: _buildDashboardContent(
                     now: now,
                     total: _records.length,
                     normal: normalCount,
@@ -2027,9 +1916,9 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                   sm: smCount,
                   npl: nplCount,
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 4),
                 _buildSearchAndFilter(),
-                const SizedBox(height: 6),
+                const SizedBox(height: 4),
                 Expanded(
                   child: _isRestoring
                       ? const Center(child: CircularProgressIndicator())
@@ -2045,15 +1934,13 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     );
   }
 
-  /// Single-row compact control strip pulled tight to the top edge:
-  /// [Loan Followup Table] [Branch Dashboard] [Calc. Interest: OFF/ON] [Save Full/Dashboard PNG]
   Widget _buildCompactTopRow() {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(8),
         border: Border.all(color: _awashNavy.withAlpha(35)),
       ),
       child: SingleChildScrollView(
@@ -2085,16 +1972,14 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
             const SizedBox(width: 4),
             _miniPngButton(
               label: _isExportingPng
-                  ? 'Saving...'
+                  ? 'Exporting...'
                   : _showDashboardView
                       ? 'Save Dashboard PNG'
                       : 'Save Full Table PNG',
               onPressed: _isExportingPng
                   ? null
-                  : () => _captureWidgetAsPng(
-                        _showDashboardView
-                            ? _dashboardCaptureKey
-                            : _fullTableCaptureKey,
+                  : () => _exportFullOffscreenPng(
+                        isDashboard: _showDashboardView,
                         baseFileName: _showDashboardView
                             ? 'Awash_${widget.branchName.replaceAll(' ', '_')}_Dashboard'
                             : 'Awash_${widget.branchName.replaceAll(' ', '_')}_FullTable',
@@ -2114,12 +1999,12 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   }) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(7),
+      borderRadius: BorderRadius.circular(6),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
         decoration: BoxDecoration(
           color: selected ? activeColor : _awashSurface,
-          borderRadius: BorderRadius.circular(7),
+          borderRadius: BorderRadius.circular(6),
           border: Border.all(
             color: selected ? activeColor : _awashNavy.withAlpha(30),
           ),
@@ -2128,15 +2013,15 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (selected) ...[
-              const Icon(Icons.check, size: 12, color: Colors.white),
-              const SizedBox(width: 3),
+              const Icon(Icons.check, size: 11, color: Colors.white),
+              const SizedBox(width: 2),
             ],
             Text(
               label,
               style: TextStyle(
                 color: selected ? Colors.white : _awashNavy,
                 fontWeight: FontWeight.w700,
-                fontSize: 11,
+                fontSize: 10.5,
               ),
             ),
           ],
@@ -2152,12 +2037,12 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   }) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(7),
+      borderRadius: BorderRadius.circular(6),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
         decoration: BoxDecoration(
           color: active ? _awashNavy.withAlpha(22) : _awashSurface,
-          borderRadius: BorderRadius.circular(7),
+          borderRadius: BorderRadius.circular(6),
           border: Border.all(
             color: active ? _awashNavy : _awashNavy.withAlpha(35),
           ),
@@ -2167,7 +2052,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           style: const TextStyle(
             color: _awashNavy,
             fontWeight: FontWeight.w700,
-            fontSize: 11,
+            fontSize: 10.5,
           ),
         ),
       ),
@@ -2180,24 +2065,24 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   }) {
     return InkWell(
       onTap: onPressed,
-      borderRadius: BorderRadius.circular(7),
+      borderRadius: BorderRadius.circular(6),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
         decoration: BoxDecoration(
           color: _awashOrange,
-          borderRadius: BorderRadius.circular(7),
+          borderRadius: BorderRadius.circular(6),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.download_rounded, size: 13, color: Colors.white),
+            const Icon(Icons.download_rounded, size: 12, color: Colors.white),
             const SizedBox(width: 3),
             Text(
               label,
               style: const TextStyle(
                 color: Colors.white,
                 fontWeight: FontWeight.w700,
-                fontSize: 11,
+                fontSize: 10.5,
               ),
             ),
           ],
@@ -2206,8 +2091,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     );
   }
 
-  /// Single-screen Branch Dashboard with no scrolling needed.
-  Widget _buildAwashBranchDashboard({
+  Widget _buildDashboardContent({
     required DateTime now,
     required int total,
     required int normal,
@@ -2227,181 +2111,171 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       (sum, r) => sum + r.calculatedInterestOnOutstanding(now),
     );
 
-    return RepaintBoundary(
-      key: _dashboardCaptureKey,
-      child: Container(
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: _awashNavy.withAlpha(45), width: 1.2),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [_awashNavyDark, _awashNavy],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius: BorderRadius.circular(9),
-                border: Border(
-                  bottom: BorderSide(color: _awashOrange, width: 3),
-                ),
+    return Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: _awashNavy.withAlpha(45), width: 1.2),
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [_awashNavyDark, _awashNavy],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
               ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'AWASH BANK · BRANCH PORTFOLIO DASHBOARD',
-                          style: TextStyle(
-                            color: _awashOrange,
-                            fontSize: 10,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 1.1,
-                          ),
+              borderRadius: BorderRadius.circular(8),
+              border: Border(bottom: BorderSide(color: _awashOrange, width: 2.5)),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'AWASH BANK · BRANCH PORTFOLIO DASHBOARD',
+                        style: TextStyle(
+                          color: _awashOrange,
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.9,
                         ),
-                        Text(
-                          '${widget.branchName} · ${_dateFormat.format(now)}',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 9,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: _awashOrange.withAlpha(40),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: _awashOrange),
-                    ),
-                    child: Text(
-                      '$total Loans',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 12,
                       ),
-                    ),
+                      Text(
+                        '${widget.branchName} · ${_dateFormat.format(now)}',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 6),
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final cols = constraints.maxWidth >= 600 ? 3 : 2;
-                const spacing = 6.0;
-                final cardWidth =
-                    (constraints.maxWidth - (cols - 1) * spacing) / cols;
-                return Wrap(
-                  spacing: spacing,
-                  runSpacing: spacing,
-                  children: [
-                    _metricCard(
-                      width: cardWidth,
-                      title: 'Total Loan Amount',
-                      value: _moneyFormat.format(totalPrincipal),
-                      accent: _awashNavy,
-                    ),
-                    _metricCard(
-                      width: cardWidth,
-                      title: 'Total Outstanding Balance',
-                      value: _moneyFormat.format(totalOutstanding),
-                      accent: _awashOrange,
-                    ),
-                    _metricCard(
-                      width: cardWidth,
-                      title: 'System Calc. Interest',
-                      value: _moneyFormat.format(totalAccruedInterest),
-                      accent: _awashNavyDark,
-                    ),
-                    _metricCard(
-                      width: cardWidth,
-                      title: 'Total Arrears Amount',
-                      value: _moneyFormat.format(totalArrears),
-                      accent: Colors.red.shade700,
-                    ),
-                    _metricCard(
-                      width: cardWidth,
-                      title: 'Normal / Arrears',
-                      value: '$normal Normal · $arrears Arrears',
-                      accent: Colors.green.shade700,
-                    ),
-                    _metricCard(
-                      width: cardWidth,
-                      title: 'Pass / SM / NPL',
-                      value: '$pass Pass · $sm SM · $npl NPL',
-                      accent: Colors.deepOrange.shade800,
-                    ),
-                  ],
-                );
-              },
-            ),
-            const SizedBox(height: 6),
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: _awashSurface,
-                borderRadius: BorderRadius.circular(9),
-                border: Border.all(color: _awashNavy.withAlpha(25)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Portfolio Classification Breakdown',
-                    style: TextStyle(
-                      color: _awashNavy,
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: _awashOrange.withAlpha(40),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: _awashOrange),
+                  ),
+                  child: Text(
+                    '$total Loans',
+                    style: const TextStyle(
+                      color: Colors.white,
                       fontWeight: FontWeight.w800,
-                      fontSize: 11,
+                      fontSize: 11.5,
                     ),
                   ),
-                  const SizedBox(height: 5),
-                  _portfolioBar(
-                    label: 'Normal',
-                    count: normal,
-                    total: total,
-                    color: Colors.green.shade700,
+                ),
+              ],
+            ),
+          ),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final cols = constraints.maxWidth >= 560 ? 3 : 2;
+              const spacing = 5.0;
+              final cardWidth =
+                  (constraints.maxWidth - (cols - 1) * spacing) / cols;
+              return Wrap(
+                spacing: spacing,
+                runSpacing: spacing,
+                children: [
+                  _metricCard(
+                    width: cardWidth,
+                    title: 'Total Loan Amount',
+                    value: _moneyFormat.format(totalPrincipal),
+                    accent: _awashNavy,
                   ),
-                  _portfolioBar(
-                    label: 'Pass (1–30d)',
-                    count: pass,
-                    total: total,
-                    color: Colors.amber.shade800,
+                  _metricCard(
+                    width: cardWidth,
+                    title: 'Total Outstanding Balance',
+                    value: _moneyFormat.format(totalOutstanding),
+                    accent: _awashOrange,
                   ),
-                  _portfolioBar(
-                    label: 'SM (31–90d)',
-                    count: sm,
-                    total: total,
-                    color: _awashOrange,
+                  _metricCard(
+                    width: cardWidth,
+                    title: 'System Calc. Interest',
+                    value: _moneyFormat.format(totalAccruedInterest),
+                    accent: _awashNavyDark,
                   ),
-                  _portfolioBar(
-                    label: 'NPL (>90d)',
-                    count: npl,
-                    total: total,
-                    color: Colors.red.shade700,
+                  _metricCard(
+                    width: cardWidth,
+                    title: 'Total Arrears Amount',
+                    value: _moneyFormat.format(totalArrears),
+                    accent: Colors.red.shade700,
+                  ),
+                  _metricCard(
+                    width: cardWidth,
+                    title: 'Normal / Arrears',
+                    value: '$normal Normal · $arrears Arrears',
+                    accent: Colors.green.shade700,
+                  ),
+                  _metricCard(
+                    width: cardWidth,
+                    title: 'Pass / SM / NPL',
+                    value: '$pass Pass · $sm SM · $npl NPL',
+                    accent: Colors.deepOrange.shade800,
                   ),
                 ],
-              ),
+              );
+            },
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            decoration: BoxDecoration(
+              color: _awashSurface,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: _awashNavy.withAlpha(25)),
             ),
-          ],
-        ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Portfolio Classification Breakdown',
+                  style: TextStyle(
+                    color: _awashNavy,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 10.5,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                _portfolioBar(
+                  label: 'Normal',
+                  count: normal,
+                  total: total,
+                  color: Colors.green.shade700,
+                ),
+                _portfolioBar(
+                  label: 'Pass (1–30d)',
+                  count: pass,
+                  total: total,
+                  color: Colors.amber.shade800,
+                ),
+                _portfolioBar(
+                  label: 'SM (31–90d)',
+                  count: sm,
+                  total: total,
+                  color: _awashOrange,
+                ),
+                _portfolioBar(
+                  label: 'NPL (>90d)',
+                  count: npl,
+                  total: total,
+                  color: Colors.red.shade700,
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -2414,10 +2288,10 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   }) {
     return Container(
       width: width,
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
       decoration: BoxDecoration(
         color: _awashSurface,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(7),
         border: Border.all(color: accent.withAlpha(65)),
       ),
       child: Column(
@@ -2429,18 +2303,18 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: _awashNavy.withAlpha(195),
-              fontSize: 10,
+              fontSize: 9.5,
               fontWeight: FontWeight.w700,
             ),
           ),
-          const SizedBox(height: 2),
+          const SizedBox(height: 1),
           Text(
             value,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: accent,
-              fontSize: 13,
+              fontSize: 12,
               fontWeight: FontWeight.w800,
             ),
           ),
@@ -2459,15 +2333,15 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     final pct = (ratio * 100).toStringAsFixed(1);
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.only(bottom: 3),
       child: Row(
         children: [
           SizedBox(
-            width: 82,
+            width: 78,
             child: Text(
               label,
               style: const TextStyle(
-                fontSize: 10.5,
+                fontSize: 10,
                 fontWeight: FontWeight.w700,
                 color: _awashNavyDark,
               ),
@@ -2478,20 +2352,20 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
               borderRadius: BorderRadius.circular(4),
               child: LinearProgressIndicator(
                 value: ratio,
-                minHeight: 7,
+                minHeight: 6,
                 backgroundColor: _awashNavy.withAlpha(18),
                 valueColor: AlwaysStoppedAnimation<Color>(color),
               ),
             ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 6),
           SizedBox(
-            width: 72,
+            width: 68,
             child: Text(
               '$count ($pct%)',
               textAlign: TextAlign.right,
               style: TextStyle(
-                fontSize: 10.5,
+                fontSize: 10,
                 fontWeight: FontWeight.w800,
                 color: color,
               ),
@@ -2512,17 +2386,17 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   }) {
     Widget buildChip(String label, int count, Color color) {
       return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
         decoration: BoxDecoration(
           color: color.withAlpha(20),
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(10),
           border: Border.all(color: color.withAlpha(90)),
         ),
         child: Text(
           '$label ($count)',
           style: TextStyle(
             color: color,
-            fontSize: 10.5,
+            fontSize: 10,
             fontWeight: FontWeight.w700,
           ),
         ),
@@ -2531,7 +2405,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
 
     return Wrap(
       spacing: 4,
-      runSpacing: 4,
+      runSpacing: 3,
       children: [
         buildChip('All', total, _awashNavy),
         buildChip('Normal', normal, Colors.green.shade700),
@@ -2551,20 +2425,20 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           child: TextField(
             decoration: InputDecoration(
               hintText: 'Search account, borrower, contact, mode...',
-              prefixIcon: const Icon(Icons.search_rounded, size: 18),
+              prefixIcon: const Icon(Icons.search_rounded, size: 17),
               isDense: true,
               filled: true,
               fillColor: Colors.white,
               contentPadding: const EdgeInsets.symmetric(
-                horizontal: 10,
-                vertical: 7,
+                horizontal: 8,
+                vertical: 6,
               ),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(8),
                 borderSide: BorderSide(color: _awashNavy.withAlpha(50)),
               ),
             ),
-            style: const TextStyle(fontSize: 12),
+            style: const TextStyle(fontSize: 11.5),
             onChanged: (value) => setState(() => _searchText = value),
           ),
         ),
@@ -2587,7 +2461,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                     child: Text(
                       f,
                       style: const TextStyle(
-                        fontSize: 12,
+                        fontSize: 11.5,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -2606,7 +2480,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   Widget _buildStatusBanner() {
     if (_uploadError != null) {
       return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
         decoration: BoxDecoration(
           color: Colors.red.withAlpha(18),
           borderRadius: BorderRadius.circular(8),
@@ -2624,7 +2498,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     }
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
         color: _awashNavy.withAlpha(14),
         borderRadius: BorderRadius.circular(8),
@@ -2639,7 +2513,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 color: _awashNavyDark,
-                fontSize: 11,
+                fontSize: 10.5,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -2653,7 +2527,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                 style: TextStyle(
                   color: Colors.red.shade700,
                   fontWeight: FontWeight.w700,
-                  fontSize: 11,
+                  fontSize: 10.5,
                 ),
               ),
             ),
@@ -2666,10 +2540,10 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   Widget _buildEmptyCard() {
     return Center(
       child: Container(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.all(18),
         decoration: BoxDecoration(
           color: Colors.white,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
           border: Border.all(color: _awashNavy.withAlpha(35)),
         ),
         child: Column(
@@ -2677,34 +2551,25 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           children: [
             const Icon(
               Icons.account_balance_wallet_outlined,
-              size: 42,
+              size: 40,
               color: _awashNavy,
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             const Text(
-              'No loan records match the current view. Tap "Upload" to import your Excel or CSV file.',
+              'No loan records loaded. Tap "Upload" to import your Excel or CSV file.',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             ElevatedButton.icon(
               onPressed: _isLoadingFile ? null : _handleUploadSheet,
               icon: const Icon(Icons.upload_file_rounded, size: 16),
               label: Text(
-                _isLoadingFile
-                    ? 'Uploading...'
-                    : 'Upload Excel / CSV (Up to 50 MB)',
+                _isLoadingFile ? 'Uploading...' : 'Upload Excel / CSV',
               ),
               style: ElevatedButton.styleFrom(
                 backgroundColor: _awashOrange,
                 foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 10,
-                ),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8),
-                ),
               ),
             ),
           ],
@@ -2713,10 +2578,10 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     );
   }
 
-  Widget _buildScrollableLoanDataTable(
-    List<LoanFollowupRecord> rows,
-    DateTime now,
-  ) {
+  Widget _buildFullTableCaptureBody({
+    required List<LoanFollowupRecord> rows,
+    required DateTime now,
+  }) {
     final columns = <DataColumn>[
       const DataColumn(label: Text('Account Number')),
       const DataColumn(label: Text('Borrower Name')),
@@ -2736,244 +2601,233 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     ];
 
     return Container(
+      color: Colors.white,
+      padding: const EdgeInsets.all(10),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: _awashNavy,
+              borderRadius: BorderRadius.circular(7),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'AWASH BANK · ',
+                  style: TextStyle(
+                    color: _awashOrange,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 11.5,
+                  ),
+                ),
+                Text(
+                  '${widget.branchName} — Loan Followup (${rows.length} records · ${_dateFormat.format(now)})',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 11.5,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          DataTable(
+            headingRowHeight: 38,
+            dataRowMinHeight: 38,
+            dataRowMaxHeight: 46,
+            headingRowColor: WidgetStateProperty.all(_awashNavy.withAlpha(18)),
+            columnSpacing: 14,
+            columns: columns,
+            rows: rows.map((rec) {
+              final status = rec.classificationStatus(now);
+              final arrears = rec.isInArrears(now);
+              final color = _badgeColor(status);
+              final pa = rec.paTicked(now);
+              final np = rec.npTicked(now);
+              final isOverdue = rec.daysDeltaFromDueDate(now) > 0;
+              final displayContact = formatContactForDisplay(rec.contactText);
+              final calcInterest = rec.calculatedInterestOnOutstanding(now);
+
+              return DataRow(
+                cells: [
+                  DataCell(
+                    Text(
+                      rec.accountNumber.isEmpty ? '—' : rec.accountNumber,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  DataCell(
+                    Text(
+                      rec.borrowerName,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  DataCell(Text(_moneyFormat.format(rec.loanAmount))),
+                  DataCell(Text(_dateFormat.format(rec.startingDate))),
+                  DataCell(Text(_dateFormat.format(rec.endDate))),
+                  DataCell(Text(rec.repaymentMode.label)),
+                  DataCell(
+                    Text(
+                      rec.tenureLabel,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  DataCell(
+                    Text(rec.interestText.isEmpty ? '—' : rec.interestText),
+                  ),
+                  DataCell(Text(_moneyFormat.format(rec.outstandingBalance))),
+                  if (_showCalculatedInterest)
+                    DataCell(
+                      InkWell(
+                        onTap: () => _showInterestDetailsDialog(rec, now),
+                        borderRadius: BorderRadius.circular(6),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 4,
+                          ),
+                          child: Text(
+                            _moneyFormat.format(calcInterest),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: _awashNavy,
+                              decoration: TextDecoration.underline,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  DataCell(
+                    Text(
+                      _moneyFormat.format(rec.arrearsAmount),
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: rec.arrearsAmount > 0
+                            ? Colors.red.shade700
+                            : _awashNavyDark,
+                      ),
+                    ),
+                  ),
+                  DataCell(
+                    Text(
+                      rec.overLeftDateColumnText(now),
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color:
+                            isOverdue ? Colors.red.shade700 : Colors.green.shade800,
+                      ),
+                    ),
+                  ),
+                  DataCell(
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: color.withAlpha(22),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: color.withAlpha(110)),
+                          ),
+                          child: Text(
+                            arrears ? '$status · Arrears' : status,
+                            style: TextStyle(
+                              color: color,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 11.5,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        _tickBox(
+                          label: 'Pa',
+                          tooltip: 'Term payment paid',
+                          isTicked: pa,
+                          color: Colors.green.shade700,
+                          onTap: () async {
+                            setState(() => rec.onTickPa(now));
+                            await _persistCurrentDocument();
+                          },
+                        ),
+                        const SizedBox(width: 4),
+                        _tickBox(
+                          label: 'Np',
+                          tooltip: 'No term payment paid / unpaid',
+                          isTicked: np,
+                          color: Colors.red.shade700,
+                          onTap: () async {
+                            setState(() => rec.onTickNp(now));
+                            await _persistCurrentDocument();
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                  DataCell(
+                    displayContact.isEmpty
+                        ? const Text('—', style: TextStyle(color: Colors.grey))
+                        : InkWell(
+                            onTap: () => _initiateCall(rec),
+                            borderRadius: BorderRadius.circular(6),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 4,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.call_rounded,
+                                    size: 14,
+                                    color: Colors.green,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    displayContact,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      color: _awashNavy,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                  ),
+                ],
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildScrollableLoanDataTable(
+    List<LoanFollowupRecord> rows,
+    DateTime now,
+  ) {
+    return Container(
       width: double.infinity,
       clipBehavior: Clip.hardEdge,
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(color: _awashNavy.withAlpha(45)),
       ),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: SingleChildScrollView(
-          child: RepaintBoundary(
-            key: _fullTableCaptureKey,
-            child: Container(
-              color: Colors.white,
-              padding: const EdgeInsets.all(8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: _awashNavy,
-                      borderRadius: BorderRadius.circular(7),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text(
-                          'AWASH BANK · ',
-                          style: TextStyle(
-                            color: _awashOrange,
-                            fontWeight: FontWeight.w800,
-                            fontSize: 11,
-                          ),
-                        ),
-                        Text(
-                          '${widget.branchName} — Loan Followup (${rows.length} records · ${_dateFormat.format(now)})',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 11,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  DataTable(
-                    headingRowHeight: 38,
-                    dataRowMinHeight: 38,
-                    dataRowMaxHeight: 46,
-                    headingRowColor: WidgetStateProperty.all(
-                      _awashNavy.withAlpha(18),
-                    ),
-                    columnSpacing: 14,
-                    columns: columns,
-                    rows: rows.map((rec) {
-                      final status = rec.classificationStatus(now);
-                      final arrears = rec.isInArrears(now);
-                      final color = _badgeColor(status);
-                      final pa = rec.paTicked(now);
-                      final np = rec.npTicked(now);
-                      final isOverdue = rec.daysDeltaFromDueDate(now) > 0;
-                      final displayContact =
-                          formatContactForDisplay(rec.contactText);
-                      final calcInterest =
-                          rec.calculatedInterestOnOutstanding(now);
-
-                      final cells = <DataCell>[
-                        DataCell(
-                          Text(
-                            rec.accountNumber.isEmpty ? '—' : rec.accountNumber,
-                            style: const TextStyle(fontWeight: FontWeight.w700),
-                          ),
-                        ),
-                        DataCell(
-                          Text(
-                            rec.borrowerName,
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                        ),
-                        DataCell(Text(_moneyFormat.format(rec.loanAmount))),
-                        DataCell(Text(_dateFormat.format(rec.startingDate))),
-                        DataCell(Text(_dateFormat.format(rec.endDate))),
-                        DataCell(Text(rec.repaymentMode.label)),
-                        DataCell(
-                          Text(
-                            rec.tenureLabel,
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                        ),
-                        DataCell(
-                          Text(
-                            rec.interestText.isEmpty ? '—' : rec.interestText,
-                          ),
-                        ),
-                        DataCell(
-                          Text(_moneyFormat.format(rec.outstandingBalance)),
-                        ),
-                        if (_showCalculatedInterest)
-                          DataCell(
-                            InkWell(
-                              onTap: () => _showInterestDetailsDialog(rec, now),
-                              borderRadius: BorderRadius.circular(6),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 4,
-                                ),
-                                child: Text(
-                                  _moneyFormat.format(calcInterest),
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    color: _awashNavy,
-                                    decoration: TextDecoration.underline,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        DataCell(
-                          Text(
-                            _moneyFormat.format(rec.arrearsAmount),
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              color: rec.arrearsAmount > 0
-                                  ? Colors.red.shade700
-                                  : _awashNavyDark,
-                            ),
-                          ),
-                        ),
-                        DataCell(
-                          Text(
-                            rec.overLeftDateColumnText(now),
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              color: isOverdue
-                                  ? Colors.red.shade700
-                                  : Colors.green.shade800,
-                            ),
-                          ),
-                        ),
-                        DataCell(
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                  vertical: 3,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: color.withAlpha(22),
-                                  borderRadius: BorderRadius.circular(6),
-                                  border:
-                                      Border.all(color: color.withAlpha(110)),
-                                ),
-                                child: Text(
-                                  arrears ? '$status · Arrears' : status,
-                                  style: TextStyle(
-                                    color: color,
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 11.5,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              _tickBox(
-                                label: 'Pa',
-                                tooltip: 'Term payment paid',
-                                isTicked: pa,
-                                color: Colors.green.shade700,
-                                onTap: () async {
-                                  setState(() => rec.onTickPa(now));
-                                  await _persistCurrentDocument();
-                                },
-                              ),
-                              const SizedBox(width: 4),
-                              _tickBox(
-                                label: 'Np',
-                                tooltip: 'No term payment paid / unpaid',
-                                isTicked: np,
-                                color: Colors.red.shade700,
-                                onTap: () async {
-                                  setState(() => rec.onTickNp(now));
-                                  await _persistCurrentDocument();
-                                },
-                              ),
-                            ],
-                          ),
-                        ),
-                        DataCell(
-                          displayContact.isEmpty
-                              ? const Text(
-                                  '—',
-                                  style: TextStyle(color: Colors.grey),
-                                )
-                              : InkWell(
-                                  onTap: () => _initiateCall(rec),
-                                  borderRadius: BorderRadius.circular(6),
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 6,
-                                      vertical: 4,
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(
-                                          Icons.call_rounded,
-                                          size: 14,
-                                          color: Colors.green,
-                                        ),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          displayContact,
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w700,
-                                            color: _awashNavy,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                        ),
-                      ];
-
-                      return DataRow(cells: cells);
-                    }).toList(),
-                  ),
-                ],
-              ),
-            ),
-          ),
+          child: _buildFullTableCaptureBody(rows: rows, now: now),
         ),
       ),
     );
