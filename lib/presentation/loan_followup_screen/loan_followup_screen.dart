@@ -174,7 +174,7 @@ String preserveLeadingZeros(String? raw) {
   final scientific = RegExp(r'^[+-]?[0-9]+(?:\.[0-9]+)?[eE][+-]?[0-9]+$');
   if (scientific.hasMatch(trimmed)) {
     final parsed = double.tryParse(trimmed);
-    if (parsed != null) {
+    if (parsed != null && parsed.isFinite) {
       if (parsed == parsed.truncateToDouble()) {
         return parsed.toInt().toString();
       }
@@ -220,14 +220,48 @@ String formatContactForDisplay(String? raw) {
 double? parseAnnualInterestRateFraction(String? raw) {
   if (raw == null) return null;
   final s = raw.trim();
-  if (s.isEmpty || s == '—' || s == '-') return null;
+  if (s.isEmpty ||
+      s == '—' ||
+      s == '-' ||
+      s.toLowerCase() == 'ifb' ||
+      s.toLowerCase() == 'n/a' ||
+      s.toLowerCase() == 'na') {
+    return null;
+  }
 
-  final numVal = double.tryParse(s.replaceAll(RegExp(r'[^0-9.\-]'), ''));
-  if (numVal == null || numVal < 0) return null;
+  final cleaned = s.replaceAll('%', '').replaceAll(',', '').trim();
+  final numVal = double.tryParse(cleaned);
+  if (numVal == null || !numVal.isFinite || numVal < 0) return null;
 
   if (s.contains('%')) return numVal / 100.0;
   if (numVal > 0 && numVal < 1.0) return numVal;
   return numVal / 100.0;
+}
+
+String formatInterestForDisplay(String? raw) {
+  final s = (raw ?? '').trim();
+  if (s.isEmpty ||
+      s == '—' ||
+      s == '-' ||
+      s.toLowerCase() == 'nan' ||
+      s.toLowerCase() == 'null') {
+    return '—';
+  }
+  final upper = s.toUpperCase();
+  if (upper == 'IFB') return 'IFB';
+
+  final cleaned = s.replaceAll('%', '').replaceAll(',', '').trim();
+  final numVal = double.tryParse(cleaned);
+  if (numVal != null && numVal.isFinite) {
+    final pctValue = (!s.contains('%') && numVal > 0 && numVal < 1.0)
+        ? numVal * 100.0
+        : numVal;
+    final formatted = pctValue
+        .toStringAsFixed(2)
+        .replaceFirst(RegExp(r'\.?0+$'), '');
+    return '$formatted%';
+  }
+  return s;
 }
 
 class TenureDifference {
@@ -389,7 +423,7 @@ class LoanFollowupRecord {
     required this.startingDate,
     DateTime? endDate,
     required this.repaymentMode,
-    this.interestText = '',
+    String interestText = '',
     required this.outstandingBalance,
     required this.arrearsAmount,
     required String contactText,
@@ -399,6 +433,7 @@ class LoanFollowupRecord {
         endDate = _dateOnly(
           endDate ?? _addMonths(_dateOnly(startingDate), 12),
         ),
+        interestText = formatInterestForDisplay(interestText),
         contactText = formatContactForDisplay(contactText);
 
   TenureDifference get tenure => calculateTenureMinusDates(startingDate, endDate);
@@ -426,6 +461,9 @@ class LoanFollowupRecord {
   }
 
   String interestCalculationSummary(DateTime referenceDate) {
+    if (interestText.toUpperCase() == 'IFB') {
+      return 'Interest-Free Banking (IFB)';
+    }
     final rate = annualRateFraction;
     if (rate == null || rate <= 0) {
       return 'No numeric interest rate in Interest column';
@@ -468,7 +506,11 @@ class LoanFollowupRecord {
     );
     final parsedEnd = DateTime.tryParse((map['endDate'] ?? '').toString());
     final rawContact = formatContactForDisplay(
-      (map['contactText'] ?? map['phoneNumber'] ?? '').toString(),
+      (map['contactText'] ?? map['phoneNumber'] ?? map['contact'] ?? '')
+          .toString(),
+    );
+    final rawInterest = formatInterestForDisplay(
+      (map['interestText'] ?? map['interest'] ?? '').toString(),
     );
 
     return LoanFollowupRecord(
@@ -478,7 +520,7 @@ class LoanFollowupRecord {
       startingDate: start,
       endDate: parsedEnd,
       repaymentMode: mode,
-      interestText: (map['interestText'] ?? '').toString(),
+      interestText: rawInterest,
       outstandingBalance:
           (map['outstandingBalance'] as num?)?.toDouble() ?? 0.0,
       arrearsAmount: (map['arrearsAmount'] as num?)?.toDouble() ??
@@ -819,11 +861,13 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         final matchesName = rec.borrowerName.toLowerCase().contains(q);
         final matchesAcct = rec.accountNumber.toLowerCase().contains(q);
         final matchesContact = rec.contactText.toLowerCase().contains(q);
+        final matchesInterest = rec.interestText.toLowerCase().contains(q);
         final matchesMode = rec.repaymentMode.label.toLowerCase().contains(q);
         final matchesStatus = status.toLowerCase().contains(q);
         if (!matchesName &&
             !matchesAcct &&
             !matchesContact &&
+            !matchesInterest &&
             !matchesMode &&
             !matchesStatus) {
           return false;
@@ -1571,7 +1615,10 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     final interestCol = pickExactOrNamedColumn(_interestSynonyms);
     final outstandingCol = pickExactOrNamedColumn(_outstandingBalanceSynonyms);
     final arrearsCol = pickExactOrNamedColumn(_arrearsAmountSynonyms);
-    final contactCol = pickExactOrNamedColumn(_contactSynonyms);
+    final contactCol = pickExactOrNamedColumn(
+      _contactSynonyms,
+      fallbackIdx: headerRow.length > 11 ? 11 : null,
+    );
 
     return _HeaderMapping(
       headerRowIndex: bestRowIdx,
@@ -1681,17 +1728,23 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
             12,
           );
       final mode = RepaymentFrequency.parse(getCell(modeCol));
-      final interestRaw = getCell(interestCol).trim();
-      final rateFraction = parseAnnualInterestRateFraction(interestRaw);
-      final interestFormatted = interestRaw.isEmpty
-          ? '—'
-          : (rateFraction != null && !interestRaw.contains('%')
-              ? '${_moneyFormat.format(rateFraction * 100)}%'
-              : interestRaw);
+      final interestFormatted = formatInterestForDisplay(getCell(interestCol));
 
       final outstandingBalance = _parseNumber(getCell(outstandingCol));
       final arrearsAmount = _parseNumber(getCell(arrearsCol));
-      final contactDisplay = formatContactForDisplay(getCell(contactCol));
+
+      String rawContactCell = getCell(contactCol);
+      if (normalizeEthiopianMobile(rawContactCell) == null &&
+          preserveLeadingZeros(rawContactCell).isEmpty) {
+        for (int c = row.length - 1; c >= 0; c--) {
+          if (c == accountCol) continue;
+          if (normalizeEthiopianMobile(row[c]) != null) {
+            rawContactCell = row[c];
+            break;
+          }
+        }
+      }
+      final contactDisplay = formatContactForDisplay(rawContactCell);
 
       list.add(
         LoanFollowupRecord(
