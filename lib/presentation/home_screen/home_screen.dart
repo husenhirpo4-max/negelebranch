@@ -25,19 +25,6 @@ class _MenuItem {
   });
 }
 
-// ── Menu group model for dropdown sections ───────────────────────────────────
-class _MenuGroup {
-  final String groupLabel;
-  final IconData groupIcon;
-  final List<_MenuItem> items;
-
-  const _MenuGroup({
-    required this.groupLabel,
-    required this.groupIcon,
-    required this.items,
-  });
-}
-
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -57,8 +44,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _loadDataInProgress = false;
 
   // ── Employee menu permissions (for staff users) ───────────────────────────
-  var _grantedMenuPerms = List.empty(growable: true);
-  bool _menuPermsLoaded = false;
+  List> _grantedMenuPerms = [];
 
   StaffUser? get _user => SupabaseService.instance.currentUser;
   bool get _isManager => _user?.isManager ?? false;
@@ -68,6 +54,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool get _isManagerOrDirector => _isManager || _isDirector || _isSuperAdmin;
   bool get _canCreateTasks => _user?.canCreateTasks ?? false;
   bool get _isHussienh => (_user?.username ?? '').toLowerCase() == 'hussienh';
+  bool get _isBusked => (_user?.username ?? '').toLowerCase() == 'busked';
+
+  bool get _isArsiNegeleBranch {
+    final b = (_user?.branch ?? '').toLowerCase();
+    return b.contains('arsi negele') || b.contains('arsinegele');
+  }
+
+  bool get _isRelationshipOfficer {
+    final roleText = (_user?.role ?? '').toLowerCase();
+    return _isBusked || roleText.contains('relationship') || roleText == 'ro';
+  }
 
   String get _appBarTitle {
     if (_isAreaManager) {
@@ -112,7 +109,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _loadData();
     _subscribeRealtime();
-    // Load menu permissions for staff users on init
     _loadMenuPermissions();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await _checkForUpdates();
@@ -157,7 +153,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _loadData() async {
     if (!mounted) return;
-    // Prevent duplicate concurrent loads from rapid realtime events
     if (_loadDataInProgress) return;
     _loadDataInProgress = true;
     setState(() => _isLoading = true);
@@ -193,8 +188,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             _latestLetter = letter;
           });
         }
-        // Refresh menu permissions on each data load for staff users
-        _loadMenuPermissions();
+        await _loadMenuPermissions();
       }
     } catch (_) {}
     _loadDataInProgress = false;
@@ -206,7 +200,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<void> _loadMenuPermissions() async {
     final user = _user;
     if (user == null) return;
-    // Only load for regular staff — managers/directors/admins use hardcoded menus
     if (user.isManager ||
         user.isDirector ||
         user.isAreaManager ||
@@ -221,13 +214,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         setState(() {
           _grantedMenuPerms = perms
               .where((p) => p['is_active'] == true)
+              .map((p) => Map<String, dynamic>.from(p as Map))
               .toList();
-          _menuPermsLoaded = true;
         });
       }
-    } catch (_) {
-      if (mounted) setState(() => _menuPermsLoaded = true);
-    }
+    } catch (_) {}
   }
 
   /// Check if the current staff user has been granted a specific menu permission.
@@ -254,43 +245,49 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Row(
+        title: const Row(
           children: [
-            const Icon(
+            Icon(
               Icons.account_tree_rounded,
               color: AppTheme.primary,
               size: 22,
             ),
-            const SizedBox(width: 8),
-            const Text(
-              'Select Branch',
-              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Select Branch',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
           ],
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: branches.map((b) {
-            final isSelected = b == currentLabel;
-            return ListTile(
-              dense: true,
-              leading: Icon(
-                isSelected
-                    ? Icons.radio_button_checked
-                    : Icons.radio_button_unchecked,
-                color: isSelected ? AppTheme.primary : Colors.grey,
-                size: 20,
-              ),
-              title: Text(
-                b,
-                style: TextStyle(
-                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                  fontSize: 14,
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: branches.map((b) {
+              final isSelected = b == currentLabel;
+              return ListTile(
+                dense: true,
+                leading: Icon(
+                  isSelected
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_unchecked,
+                  color: isSelected ? AppTheme.primary : Colors.grey,
+                  size: 20,
                 ),
-              ),
-              onTap: () => Navigator.pop(ctx, b),
-            );
-          }).toList(),
+                title: Text(
+                  b,
+                  style: TextStyle(
+                    fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                    fontSize: 14,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+                onTap: () => Navigator.pop(ctx, b),
+              );
+            }).toList(),
+          ),
         ),
       ),
     );
@@ -498,7 +495,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ),
       ]);
     } else if (_isManager) {
-      // Branch Manager
       items.addAll([
         _MenuItem(
           label: 'KPI Report',
@@ -612,11 +608,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ),
       ]);
 
-      final branch = _user?.branch ?? '';
-      final isArsiNegele =
-          branch.toLowerCase().contains('arsi negele') ||
-          branch.toLowerCase().contains('arsinegele');
-      if (isArsiNegele) {
+      if (_isArsiNegeleBranch) {
         items.add(
           _MenuItem(
             label: 'Plan',
@@ -667,9 +659,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ),
         );
       }
-      if (_hasGrantedMenu('daily_activity')) {
-        // Already in base items (Report / My Reports tabs in nav)
-      }
       if (_hasGrantedMenu('ekub_collections') || _hasGrantedMenu('ekub')) {
         items.add(
           _MenuItem(
@@ -680,7 +669,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ),
         );
       }
-      if (_hasGrantedMenu('loan_followup') ||
+      if ((_isRelationshipOfficer && _isArsiNegeleBranch) ||
+          _hasGrantedMenu('loan_followup') ||
           _hasGrantedMenu('loan_follow_up')) {
         items.add(
           _MenuItem(
@@ -713,9 +703,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
     }
 
-    // Deposit → Deposit Performance (role-specific dashboard decided server-side).
-    // Directors / area managers have no branch upload scope, so it is shown to
-    // branch managers, admins and employees only.
     if (!_isDirector && !_isAreaManager) {
       items.add(
         _MenuItem(
@@ -767,7 +754,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     color: Color(0xFFEA933E),
                   ),
                 ),
-                title: const Text('Deposit Performance'),
+                title: const Text(
+                  'Deposit Performance',
+                  overflow: TextOverflow.ellipsis,
+                ),
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: () {
                   Navigator.of(ctx).pop();
@@ -805,6 +795,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 scrolledUnderElevation: 2,
                 shadowColor: AppTheme.cardShadowColor,
                 pinned: true,
+                titleSpacing: 4,
                 leading: Padding(
                   padding: const EdgeInsets.all(8.0),
                   child: Image.asset(
@@ -815,19 +806,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ),
                 title: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
                       '$greeting,',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: Colors.white.withAlpha(200),
                       ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                     Text(
                       _appBarTitle,
-                      style: theme.textTheme.titleLarge?.copyWith(
+                      style: theme.textTheme.titleMedium?.copyWith(
                         color: Colors.white,
                         fontWeight: FontWeight.w700,
                       ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 ),
@@ -841,7 +837,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     ),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
+                        horizontal: 4,
                         vertical: 4,
                       ),
                       child: Row(
@@ -849,7 +845,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         children: [
                           Text(
                             'More',
-                            style: theme.textTheme.labelLarge?.copyWith(
+                            style: theme.textTheme.labelMedium?.copyWith(
                               color: Colors.white,
                               fontWeight: FontWeight.w700,
                             ),
@@ -857,7 +853,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           const Icon(
                             Icons.arrow_drop_down_rounded,
                             color: Colors.white,
-                            size: 20,
+                            size: 18,
                           ),
                         ],
                       ),
@@ -876,9 +872,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             ),
                           ),
                         );
-                      }
-
-                      if (_isManagerOrDirector || _isAreaManager) {
                         items.add(
                           PopupMenuItem<String>(
                             value: 'password_activity',
@@ -917,9 +910,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             ),
                           ),
                         );
-                      }
-
-                      if (_isManagerOrDirector || _isAreaManager) {
                         items.add(
                           PopupMenuItem<String>(
                             value: 'comparison',
@@ -930,9 +920,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             ),
                           ),
                         );
-                      }
-
-                      if (_isManagerOrDirector || _isAreaManager) {
                         items.add(
                           PopupMenuItem<String>(
                             value: 'business_card',
@@ -956,9 +943,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                             ),
                           ),
                         );
-                      }
-
-                      if (_isHussienh) {
                         items.add(
                           PopupMenuItem<String>(
                             value: 'ekub_report',
@@ -1028,30 +1012,34 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     },
                   ),
                   IconButton(
+                    padding: const EdgeInsets.all(6),
+                    constraints: const BoxConstraints(),
                     onPressed: () =>
                         context.push(AppRoutes.changePasswordScreen),
                     icon: const Icon(
                       Icons.lock_outline_rounded,
                       color: Colors.white,
-                      size: 24,
+                      size: 21,
                     ),
                     tooltip: 'Change Password',
                   ),
                   if (_isManagerOrDirector)
                     IconButton(
+                      padding: const EdgeInsets.all(6),
+                      constraints: const BoxConstraints(),
                       onPressed: () =>
                           context.push(AppRoutes.managerStaffPanelScreen),
                       icon: const Icon(
                         Icons.manage_accounts_rounded,
                         color: Colors.white,
-                        size: 24,
+                        size: 21,
                       ),
                       tooltip: 'Staff Credentials',
                     ),
                   Padding(
-                    padding: const EdgeInsets.only(right: 4),
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
                     child: CircleAvatar(
-                      radius: 17,
+                      radius: 15,
                       backgroundColor: AppTheme.accent.withAlpha(220),
                       child: Text(
                         _isAreaManager
@@ -1069,17 +1057,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         style: theme.textTheme.titleSmall?.copyWith(
                           color: Colors.white,
                           fontWeight: FontWeight.w700,
-                          fontSize: 11,
+                          fontSize: 10,
                         ),
                       ),
                     ),
                   ),
                   IconButton(
+                    padding: const EdgeInsets.fromLTRB(4, 6, 8, 6),
+                    constraints: const BoxConstraints(),
                     onPressed: _handleLogout,
                     icon: const Icon(
                       Icons.logout_rounded,
                       color: Colors.white,
-                      size: 22,
+                      size: 20,
                     ),
                     tooltip: 'Logout',
                   ),
@@ -1176,6 +1166,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         color: Colors.white,
                         fontWeight: FontWeight.w700,
                       ),
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                     Text(
@@ -1183,10 +1174,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: Colors.white.withAlpha(204),
                       ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 ),
               ),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,
@@ -1377,6 +1371,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           fontWeight: FontWeight.w600,
                           letterSpacing: 0.5,
                         ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                       Text(
                         letterType,
@@ -1384,12 +1380,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           color: Colors.white,
                           fontWeight: FontWeight.w700,
                         ),
+                        maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
                     ],
                   ),
                 ),
-                if (!isRead)
+                if (!isRead) ...[
+                  const SizedBox(width: 8),
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 8,
@@ -1409,6 +1407,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       ),
                     ),
                   ),
+                ],
               ],
             ),
           ),
@@ -1432,6 +1431,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           color: AppTheme.primary,
                           fontWeight: FontWeight.w600,
                         ),
+                        maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
@@ -1454,6 +1454,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ),
                 const SizedBox(height: 8),
                 Container(
+                  width: double.infinity,
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
                     color: AppTheme.surfaceLight,
@@ -1540,8 +1541,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           child: Row(
             children: [
               Container(
-                width: 56,
-                height: 56,
+                width: 52,
+                height: 52,
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(12),
@@ -1571,6 +1572,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         color: Colors.white,
                         fontWeight: FontWeight.w700,
                       ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                     ),
                     Text(
                       _managerSubtitle,
@@ -1578,17 +1581,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                         color: Colors.white.withAlpha(220),
                         fontWeight: FontWeight.w600,
                       ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 ),
               ),
-              if (_isDirector || _isAreaManager)
+              if (_isDirector || _isAreaManager) ...[
+                const SizedBox(width: 6),
                 TextButton.icon(
                   onPressed: () => _showDirectorBranchSelector(theme),
                   icon: const Icon(
                     Icons.filter_list_rounded,
                     color: Colors.white,
-                    size: 18,
+                    size: 16,
                   ),
                   label: const Text(
                     'Branch',
@@ -1601,14 +1607,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   style: TextButton.styleFrom(
                     backgroundColor: Colors.white.withAlpha(40),
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
+                      horizontal: 8,
                       vertical: 6,
                     ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(8),
                     ),
                   ),
                 ),
+              ],
             ],
           ),
         ),
@@ -1655,91 +1664,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _sectionHeader(ThemeData theme, String title) {
-    return Row(
-      children: [
-        Container(
-          width: 4,
-          height: 20,
-          decoration: BoxDecoration(
-            color: AppTheme.accent,
-            borderRadius: BorderRadius.circular(2),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Text(
-          title,
-          style: theme.textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.w700,
-            color: AppTheme.textPrimary,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _kpiSummaryCard(
-    ThemeData theme,
-    String label,
-    String value,
-    IconData icon,
-    Gradient gradient,
-    VoidCallback? onTap,
-  ) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          gradient: gradient,
-          borderRadius: BorderRadius.circular(14),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withAlpha(40),
-              blurRadius: 8,
-              offset: const Offset(0, 3),
-            ),
-          ],
-        ),
-        child: Row(
-          children: [
-            Icon(icon, color: Colors.white, size: 28),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    value,
-                    style: theme.textTheme.titleLarge?.copyWith(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  Text(
-                    label,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: Colors.white.withAlpha(220),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (onTap != null)
-              const Icon(
-                Icons.chevron_right_rounded,
-                color: Colors.white70,
-                size: 18,
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildDeveloperBadge(ThemeData theme) {
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
           colors: [AppTheme.primaryDark, AppTheme.primary],
@@ -1760,8 +1688,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Container(
-            width: 48,
-            height: 48,
+            width: 44,
+            height: 44,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(10),
               border: Border.all(
@@ -1786,130 +1714,51 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
           ),
           const SizedBox(width: 10),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Developed by Hussien.H',
-                style: theme.textTheme.labelLarge?.copyWith(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.3,
+          Flexible(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Developed by Hussien.H',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.3,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-              ),
-              Text(
-                '${_user?.branch ?? 'Branch'} · Daily KPI System',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: Colors.white.withAlpha(190),
-                  fontSize: 10,
+                Text(
+                  '${_user?.branch ?? 'Branch'} · Daily KPI System',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: Colors.white.withAlpha(190),
+                    fontSize: 10,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ],
       ),
     );
   }
 
-  String _fmtDisplay(dynamic v) {
-    final d = (v ?? 0).toDouble();
-    final bool hasDec = (d - d.truncateToDouble()).abs() >= 0.005;
-    final String raw = hasDec ? d.toStringAsFixed(2) : d.truncate().toString();
-    final parts = raw.split('.');
-    final intPart = parts[0];
-    final decPart = parts.length > 1 ? '.${parts[1]}' : '';
-    final buffer = StringBuffer();
-    final absInt = intPart.startsWith('-') ? intPart.substring(1) : intPart;
-    final prefix = intPart.startsWith('-') ? '-' : '';
-    for (int i = 0; i < absInt.length; i++) {
-      if (i > 0 && (absInt.length - i) % 3 == 0) buffer.write(',');
-      buffer.write(absInt[i]);
-    }
-    return '$prefix${buffer.toString()}$decPart';
-  }
-
-  String _fmt(dynamic v) => _fmtDisplay(v);
-
   Widget _moreMenuItem(IconData icon, String label, Color color) {
     return Row(
       children: [
         Icon(icon, color: color, size: 20),
         const SizedBox(width: 10),
-        Text(
-          label,
-          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+        Flexible(
+          child: Text(
+            label,
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
         ),
       ],
-    );
-  }
-
-  Widget _reportNavCard(
-    ThemeData theme,
-    String title,
-    String subtitle,
-    IconData icon,
-    Color color,
-    VoidCallback onTap,
-  ) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: AppTheme.surfaceLight,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: color.withAlpha(60)),
-          boxShadow: [
-            BoxShadow(
-              color: AppTheme.cardShadowColor,
-              blurRadius: 6,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                color: color.withAlpha(20),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Icon(icon, color: color, size: 24),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: AppTheme.textSecondary,
-                    ),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-              ),
-            ),
-            Icon(
-              Icons.chevron_right_rounded,
-              color: color.withAlpha(180),
-              size: 20,
-            ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -1925,25 +1774,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final items = <_MenuItem>[];
 
     if (_isManagerOrDirector || _isAreaManager) {
-      items.add(
+      items.addAll([
         _MenuItem(
           label: 'Report Management',
           icon: Icons.admin_panel_settings_rounded,
           color: AppTheme.primary,
           onTap: () => context.push(AppRoutes.branchManagerReportsScreen),
         ),
-      );
-    }
-
-    if (_isManagerOrDirector || _isAreaManager) {
-      items.add(
         _MenuItem(
           label: 'Password Activity',
           icon: Icons.lock_clock_rounded,
           color: AppTheme.primaryLight,
           onTap: () => context.push(AppRoutes.passwordChangeActivityScreen),
         ),
-      );
+      ]);
     }
 
     if (_isManagerOrDirector || _isAreaManager || _canCreateTasks) {
@@ -1958,58 +1802,43 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
 
     if (_isManagerOrDirector || _isAreaManager) {
-      items.add(
+      items.addAll([
         _MenuItem(
           label: 'Performer Ranking Report',
           icon: Icons.emoji_events_rounded,
           color: AppTheme.accent,
           onTap: () => context.push(AppRoutes.performerRankingReportScreen),
         ),
-      );
-    }
-
-    if (_isManagerOrDirector || _isAreaManager) {
-      items.add(
         _MenuItem(
           label: 'Plan → Comparison',
           icon: Icons.compare_arrows_rounded,
           color: AppTheme.primaryLight,
           onTap: () => context.push(AppRoutes.comparisonScreen),
         ),
-      );
-    }
-
-    if (_isManagerOrDirector || _isAreaManager) {
-      items.add(
         _MenuItem(
           label: 'Business Card',
           icon: Icons.badge_rounded,
           color: AppTheme.accent,
           onTap: () => context.push(AppRoutes.businessCardScreen),
         ),
-      );
+      ]);
     }
 
     if (_isHussienh) {
-      items.add(
+      items.addAll([
         _MenuItem(
           label: 'App Version Management',
           icon: Icons.system_update_rounded,
           color: AppTheme.primaryLight,
           onTap: () => context.push(AppRoutes.adminVersionScreen),
         ),
-      );
-    }
-
-    if (_isHussienh) {
-      items.add(
         _MenuItem(
           label: 'Ekub Report',
           icon: Icons.savings_rounded,
           color: AppTheme.primary,
           onTap: () => context.push(AppRoutes.ekubReportScreen),
         ),
-      );
+      ]);
     }
 
     if (_isManagerOrDirector && !_isAreaManager && !_isDirector) {
@@ -2121,6 +1950,8 @@ class _QuickAccessDropdownState extends State<_QuickAccessDropdown>
                           color: Colors.white,
                           fontWeight: FontWeight.w700,
                         ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                       Text(
                         '${widget.items.length} features available',
@@ -2128,6 +1959,8 @@ class _QuickAccessDropdownState extends State<_QuickAccessDropdown>
                           color: Colors.white.withAlpha(200),
                           fontSize: 11,
                         ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ],
                   ),
@@ -2173,7 +2006,7 @@ class _QuickAccessDropdownState extends State<_QuickAccessDropdown>
                           crossAxisCount: 4,
                           mainAxisSpacing: 10,
                           crossAxisSpacing: 8,
-                          childAspectRatio: 0.85,
+                          childAspectRatio: 0.78,
                         ),
                     itemCount: widget.items.length,
                     itemBuilder: (context, index) {
@@ -2246,19 +2079,19 @@ class _DropdownMenuItem extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            width: 52,
-            height: 52,
+            width: 48,
+            height: 48,
             decoration: BoxDecoration(
               color: item.color.withAlpha(20),
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: item.color.withAlpha(60), width: 1),
             ),
-            child: Icon(item.icon, color: item.color, size: 24),
+            child: Icon(item.icon, color: item.color, size: 22),
           ),
           const SizedBox(height: 4),
           Text(
             item.label,
-            style: TextStyle(
+            style: const TextStyle(
               fontSize: 10,
               fontWeight: FontWeight.w600,
               color: AppTheme.textPrimary,
@@ -2367,6 +2200,8 @@ class _MoreMenuDropdownState extends State<_MoreMenuDropdown>
                           color: Colors.white,
                           fontWeight: FontWeight.w700,
                         ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                       Text(
                         '${widget.items.length} additional features',
@@ -2374,6 +2209,8 @@ class _MoreMenuDropdownState extends State<_MoreMenuDropdown>
                           color: Colors.white.withAlpha(200),
                           fontSize: 11,
                         ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ],
                   ),
@@ -2454,6 +2291,8 @@ class _MoreMenuDropdownState extends State<_MoreMenuDropdown>
                                         fontWeight: FontWeight.w600,
                                         color: AppTheme.textPrimary,
                                       ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                 ),
                               ),
                               Icon(
