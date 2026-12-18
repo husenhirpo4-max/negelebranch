@@ -510,8 +510,9 @@ class LoanFollowupRecord {
         endDate = _dateOnly(
           endDate ?? _addMonths(_dateOnly(startingDate), 12),
         ),
-        interestText = formatInterestForDisplay(interestText),
-        contactText = formatContactForDisplay(contactText);
+        interestText = formatInterestForDisplay(interestText);
+
+  String get formattedContact => formatContactForDisplay(contactText);
 
   TenureDifference get tenure => calculateTenureMinusDates(startingDate, endDate);
   String get tenureLabel => tenure.label;
@@ -568,7 +569,7 @@ class LoanFollowupRecord {
         'interestText': interestText,
         'outstandingBalance': outstandingBalance,
         'arrearsAmount': arrearsAmount,
-        'contactText': contactText,
+        'contactText': formattedContact,
         'paidTermsCount': paidTermsCount,
         'noPaymentRecorded': noPaymentRecorded,
         'statusOverride': statusOverride,
@@ -1238,7 +1239,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         final q = _searchText.trim().toLowerCase();
         final matchesName = rec.borrowerName.toLowerCase().contains(q);
         final matchesAcct = rec.accountNumber.toLowerCase().contains(q);
-        final matchesContact = rec.contactText.toLowerCase().contains(q);
+        final matchesContact = rec.formattedContact.toLowerCase().contains(q);
         final matchesInterest = rec.interestText.toLowerCase().contains(q);
         final matchesMode = rec.repaymentMode.label.toLowerCase().contains(q);
         final matchesStatus = status.toLowerCase().contains(q);
@@ -1256,7 +1257,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   }
 
   Future<void> _initiateCall(LoanFollowupRecord rec) async {
-    final phone = formatContactForDisplay(rec.contactText);
+    final phone = rec.formattedContact;
     if (phone.trim().isEmpty) return;
 
     await Clipboard.setData(ClipboardData(text: phone));
@@ -3201,7 +3202,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
               final pa = rec.paTicked(now);
               final np = rec.npTicked(now);
               final isOverdue = rec.daysDeltaFromDueDate(now) > 0;
-              final displayContact = formatContactForDisplay(rec.contactText);
+              final displayContact = rec.formattedContact;
               final calcInterest = rec.calculatedInterestOnOutstanding(now);
 
               return DataRow(
