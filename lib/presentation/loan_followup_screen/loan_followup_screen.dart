@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -48,7 +49,8 @@ enum BranchStaffRole {
     if (s == 'ro' ||
         s == 'relationship_officer' ||
         s == 'relationship officer' ||
-        s.contains('relationship')) {
+        s.contains('relationship') ||
+        s == 'busked') {
       return BranchStaffRole.relationshipOfficer;
     }
     return BranchStaffRole.branchManager;
@@ -59,7 +61,7 @@ String normalizeBranchKey(String? raw) {
   return (raw ?? '')
       .trim()
       .toLowerCase()
-      .replaceAll(RegExp(r'\bbranch\b'), '')
+      .replaceAll(RegExp(r'\b(branch|bra)\b'), '')
       .replaceAll(RegExp(r'[^a-z0-9]+'), '_')
       .replaceAll(RegExp(r'^_+|_+$'), '');
 }
@@ -430,6 +432,8 @@ enum RepaymentFrequency {
     }
   }
 
+  int get periodsPerYear => (12 ~/ monthsPerPeriod).clamp(1, 12);
+
   static RepaymentFrequency? tryParse(String? raw) {
     final cleaned = (raw ?? '').trim().toLowerCase();
     if (cleaned.isEmpty) return null;
@@ -473,13 +477,13 @@ class LoanFollowupRecord {
   final String branchName;
   final String accountNumber;
   final String borrowerName;
-  final double loanAmount;
+  double loanAmount;
   final DateTime startingDate;
   final DateTime endDate;
   final RepaymentFrequency repaymentMode;
-  final String interestText;
-  final double outstandingBalance;
-  final double arrearsAmount;
+  String interestText;
+  double outstandingBalance;
+  double arrearsAmount;
   final String contactText;
 
   int paidTermsCount;
@@ -520,6 +524,80 @@ class LoanFollowupRecord {
   TenureDifference get tenure => calculateTenureMinusDates(startingDate, endDate);
   String get tenureLabel => tenure.label;
   double? get annualRateFraction => parseAnnualInterestRateFraction(interestText);
+
+  /// Total repayments based on tenure and repayment mode
+  /// (e.g., 3 Years + Quarterly -> 12; 5 Years + Semiannually -> 10).
+  int get totalRepaymentsCount {
+    final t = tenure;
+    final totalMonths = (t.years * 12 + t.months + (t.days >= 15 ? 1 : 0))
+        .clamp(1, 14400);
+    final step = repaymentMode.monthsPerPeriod;
+    return ((totalMonths + step - 1) ~/ step).clamp(1, 1200);
+  }
+
+  /// Remaining repayments left to pay (decrements when Pa is ticked).
+  int get remainingRepaymentsCount {
+    final total = totalRepaymentsCount;
+    final paid = paidTermsCount.clamp(0, total);
+    return (total - paid).clamp(0, total);
+  }
+
+  /// Amortized periodic installment (PMT) based on principal, interest, mode, and tenure.
+  double amortizedPeriodicInstallment() {
+    final n = totalRepaymentsCount;
+    if (n <= 0 || loanAmount <= 0) return 0.0;
+    final rate = annualRateFraction ?? 0.0;
+    if (rate <= 0) return loanAmount / n;
+
+    final r = rate / repaymentMode.periodsPerYear;
+    final factor = math.pow(1.0 + r, n).toDouble();
+    if (factor <= 1.0) return loanAmount / n;
+    return loanAmount * (r * factor) / (factor - 1.0);
+  }
+
+  /// Scheduled elapsed installments as of Today() (`referenceDate`).
+  int elapsedScheduledTermsAsOf(DateTime referenceDate) {
+    final today = _dateOnly(referenceDate);
+    final start = _dateOnly(startingDate);
+    if (!today.isAfter(start)) return 0;
+
+    int count = 0;
+    for (final d in scheduledInstallmentDates) {
+      if (!d.isAfter(today)) {
+        count++;
+      } else {
+        break;
+      }
+    }
+    return count.clamp(0, totalRepaymentsCount);
+  }
+
+  /// Expected amortized principal balance as of Today() (`referenceDate`).
+  double expectedAmortizedBalanceAsOf(DateTime referenceDate) {
+    final n = totalRepaymentsCount;
+    final k = elapsedScheduledTermsAsOf(referenceDate);
+    if (k >= n) return 0.0;
+    if (loanAmount <= 0) return 0.0;
+
+    final rate = annualRateFraction ?? 0.0;
+    if (rate <= 0) {
+      return (loanAmount * (n - k) / n).clamp(0.0, loanAmount);
+    }
+
+    final r = rate / repaymentMode.periodsPerYear;
+    final factorN = math.pow(1.0 + r, n).toDouble();
+    final factorK = math.pow(1.0 + r, k).toDouble();
+    if (factorN <= 1.0) return 0.0;
+    final rem = loanAmount * (factorN - factorK) / (factorN - 1.0);
+    return rem.clamp(0.0, loanAmount);
+  }
+
+  /// Excess unpaid principal above expected amortization schedule as of Today().
+  double amortizationShortfallAsOf(DateTime referenceDate) {
+    final expected = expectedAmortizedBalanceAsOf(referenceDate);
+    final diff = outstandingBalance - expected;
+    return diff > 0 ? diff : 0.0;
+  }
 
   double calculatedInterestOnOutstanding(DateTime referenceDate) {
     final rate = annualRateFraction;
@@ -639,28 +717,6 @@ class LoanFollowupRecord {
     return DateTime(year, month, day);
   }
 
-  /// Total number of repayments across the tenure based on tenure & repayment mode.
-  /// Example: 3 Years + Quarterly -> 12; 5 Years + Semiannually -> 10.
-  int get totalRepaymentsCount {
-    final t = tenure;
-    final totalMonths = (t.years * 12 + t.months).round();
-    if (totalMonths > 0) {
-      final exactPeriods = totalMonths / repaymentMode.monthsPerPeriod;
-      if ((exactPeriods - exactPeriods.round()).abs() < 0.05) {
-        return exactPeriods.round().clamp(1, 1200);
-      }
-    }
-    return scheduledInstallmentDates.length.clamp(1, 1200);
-  }
-
-  /// Remaining repayments to be paid (decrements as customer pays via Pa,
-  /// e.g., 12 -> 11 -> 10... or 10 -> 9 -> 8...).
-  int get remainingRepaymentsCount {
-    final total = totalRepaymentsCount;
-    final paid = paidTermsCount.clamp(0, total);
-    return (total - paid).clamp(0, total);
-  }
-
   List<DateTime> get scheduledInstallmentDates {
     final start = _dateOnly(startingDate);
     final end = _dateOnly(endDate);
@@ -683,16 +739,6 @@ class LoanFollowupRecord {
     return dates;
   }
 
-  int get totalPeriodsInTenure => scheduledInstallmentDates.length;
-
-  DateTime dueDateForTerm(int termNumber) {
-    final schedule = scheduledInstallmentDates;
-    if (schedule.isEmpty) return _dateOnly(endDate);
-    final idx = (termNumber - 1).clamp(0, schedule.length - 1);
-    return schedule[idx];
-  }
-
-  /// Active target installment date aligned with remaining repayments & date countdown.
   DateTime activeDueDate(DateTime referenceDate) {
     final schedule = scheduledInstallmentDates;
     if (schedule.isEmpty) return _dateOnly(endDate);
@@ -707,12 +753,24 @@ class LoanFollowupRecord {
     return today.difference(due).inDays;
   }
 
+  /// Relates scheduled due date, repayment count, and amortized balance vs.
+  /// actual outstandingBalance as of Today() (`referenceDate`).
   String computedClassificationStatus(DateTime referenceDate) {
-    if (remainingRepaymentsCount == 0) return 'Normal';
+    if (remainingRepaymentsCount == 0 || outstandingBalance <= 0) {
+      return 'Normal';
+    }
     final deltaDays = daysDeltaFromDueDate(referenceDate);
-    if (deltaDays <= 0) return 'Normal';
-    if (deltaDays <= 30) return 'Pass';
-    if (deltaDays <= 90) return 'SM';
+    final shortfall = amortizationShortfallAsOf(referenceDate);
+    final expectedBal = expectedAmortizedBalanceAsOf(referenceDate);
+    final hasBalanceLag =
+        expectedBal > 0 && shortfall > (expectedBal * 0.02) && shortfall > 1.0;
+
+    if (deltaDays <= 0 && !hasBalanceLag) return 'Normal';
+
+    final effectiveDays =
+        deltaDays > 0 ? deltaDays : (hasBalanceLag ? 15 : 0);
+    if (effectiveDays <= 30) return 'Pass';
+    if (effectiveDays <= 90) return 'SM';
     return 'NPL';
   }
 
@@ -729,22 +787,29 @@ class LoanFollowupRecord {
     return daysDeltaFromDueDate(referenceDate) > 0;
   }
 
-  /// Shows Pa as ticked only when all repayments are cleared (0 remaining).
   bool paTicked(DateTime referenceDate) {
-    return remainingRepaymentsCount == 0 && !noPaymentRecorded;
+    return (remainingRepaymentsCount == 0 || outstandingBalance <= 0) &&
+        !noPaymentRecorded;
   }
 
-  /// Shows Np as ticked whenever repayments remain / are due.
   bool npTicked(DateTime referenceDate) {
-    return noPaymentRecorded || remainingRepaymentsCount > 0;
+    return noPaymentRecorded ||
+        (remainingRepaymentsCount > 0 && outstandingBalance > 0);
   }
 
   /// Customer came and paid: tap Pa -> decrements remaining repayments by 1
-  /// (e.g. 12 -> 11, 10 -> 9), updates due date countdown & status.
+  /// (12 -> 11, 10 -> 9...) and reduces outstanding balance toward amortization.
   void onTickPa(DateTime referenceDate, {required String actorRoleLabel}) {
     final maxTerms = totalRepaymentsCount;
     if (paidTermsCount < maxTerms) {
       paidTermsCount++;
+    }
+    final pmt = amortizedPeriodicInstallment();
+    if (pmt > 0 && outstandingBalance > 0) {
+      outstandingBalance = math.max(0.0, outstandingBalance - pmt);
+    }
+    if (arrearsAmount > 0) {
+      arrearsAmount = math.max(0.0, arrearsAmount - pmt);
     }
     noPaymentRecorded = remainingRepaymentsCount > 0;
     statusOverride = null;
@@ -757,36 +822,46 @@ class LoanFollowupRecord {
     if (paidTermsCount > 0) {
       paidTermsCount--;
     }
+    final pmt = amortizedPeriodicInstallment();
+    if (pmt > 0 && loanAmount > 0) {
+      outstandingBalance =
+          math.min(loanAmount, outstandingBalance + pmt);
+    }
     noPaymentRecorded = true;
     statusOverride = null;
     updatedByRole = actorRoleLabel;
     updatedAt = DateTime.now();
   }
 
-  void amendStatus({
+  void amendRecord({
     required String newStatus,
+    required int newRemainingRepayments,
+    required double newOutstandingBalance,
+    required double newArrearsAmount,
     required DateTime referenceDate,
     required String actorRoleLabel,
   }) {
-    final clean = newStatus.trim();
-    updatedByRole = actorRoleLabel;
-    updatedAt = DateTime.now();
+    final total = totalRepaymentsCount;
+    final clampedRem = newRemainingRepayments.clamp(0, total);
+    paidTermsCount = (total - clampedRem).clamp(0, total);
+    outstandingBalance = math.max(0.0, newOutstandingBalance);
+    arrearsAmount = math.max(0.0, newArrearsAmount);
 
+    final clean = newStatus.trim();
     if (clean == 'Auto') {
       statusOverride = null;
-      return;
+      noPaymentRecorded = clampedRem > 0 && outstandingBalance > 0;
+    } else {
+      statusOverride = clean;
+      noPaymentRecorded = clean != 'Normal';
     }
 
-    statusOverride = clean;
-    if (clean == 'Normal') {
-      noPaymentRecorded = false;
-    } else {
-      noPaymentRecorded = true;
-    }
+    updatedByRole = actorRoleLabel;
+    updatedAt = DateTime.now();
   }
 
   String overLeftDateColumnText(DateTime referenceDate) {
-    if (remainingRepaymentsCount == 0) {
+    if (remainingRepaymentsCount == 0 || outstandingBalance <= 0) {
       return 'Settled (0 left)';
     }
     final delta = daysDeltaFromDueDate(referenceDate);
@@ -811,6 +886,7 @@ class BranchFollowupSyncBridge {
 class LoanFollowupScreen extends StatefulWidget {
   final String branchName;
   final String? sessionBranchName;
+  final String? username;
   final BranchStaffRole staffRole;
   final BranchFollowupSyncBridge? syncBridge;
 
@@ -818,6 +894,7 @@ class LoanFollowupScreen extends StatefulWidget {
     super.key,
     this.branchName = 'Arsi Negele Branch',
     this.sessionBranchName,
+    this.username,
     this.staffRole = BranchStaffRole.branchManager,
     this.syncBridge,
   });
@@ -849,6 +926,14 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
 
   final NumberFormat _moneyFormat = NumberFormat('#,##0.##');
   final DateFormat _dateFormat = DateFormat('dd/MM/yyyy');
+
+  BranchStaffRole get _resolvedRole {
+    final uname = (widget.username ?? '').trim().toLowerCase();
+    if (uname == 'busked') {
+      return BranchStaffRole.relationshipOfficer;
+    }
+    return widget.staffRole;
+  }
 
   String get _effectiveBranchName {
     final sessionBranch = (widget.sessionBranchName ?? '').trim();
@@ -884,6 +969,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     );
     if (oldKey != _effectiveBranchKey ||
         oldWidget.staffRole != widget.staffRole ||
+        oldWidget.username != widget.username ||
         normalizeBranchKey(oldWidget.branchName) !=
             normalizeBranchKey(widget.branchName)) {
       _remoteSub?.cancel();
@@ -1054,6 +1140,10 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   void _showInterestDetailsDialog(LoanFollowupRecord rec, DateTime now) {
     final accrued = rec.calculatedInterestOnOutstanding(now);
     final annual = rec.annualizedInterestOnOutstanding();
+    final pmt = rec.amortizedPeriodicInstallment();
+    final expectedBal = rec.expectedAmortizedBalanceAsOf(now);
+    final shortfall = rec.amortizationShortfallAsOf(now);
+
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -1065,40 +1155,57 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
             fontSize: 16,
           ),
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Branch: ${rec.branchName}'),
-            Text(
-              'Account: ${rec.accountNumber.isEmpty ? "—" : rec.accountNumber}',
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Outstanding Balance: ${_moneyFormat.format(rec.outstandingBalance)}',
-            ),
-            Text(
-              'Sheet Interest: ${rec.interestText.isEmpty ? "—" : rec.interestText}',
-            ),
-            const Divider(height: 16),
-            Text(
-              'Accrued Interest (to ${_dateFormat.format(now)}): ${_moneyFormat.format(accrued)}',
-              style: const TextStyle(
-                fontWeight: FontWeight.w800,
-                color: _awashNavyDark,
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Branch: ${rec.branchName}'),
+              Text(
+                'Account: ${rec.accountNumber.isEmpty ? "—" : rec.accountNumber}',
               ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Annualized Interest on Outstanding: ${_moneyFormat.format(annual)} / yr',
-              style: const TextStyle(fontSize: 12, color: Colors.black87),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              rec.interestCalculationSummary(now),
-              style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
-            ),
-          ],
+              Text(
+                'Tenure & Mode: ${rec.tenureLabel} · ${rec.repaymentMode.label} (${rec.remainingRepaymentsCount}/${rec.totalRepaymentsCount} left)',
+              ),
+              const SizedBox(height: 6),
+              Text('Loan Amount: ${_moneyFormat.format(rec.loanAmount)}'),
+              Text(
+                'Amortized ${rec.repaymentMode.label} Installment: ${_moneyFormat.format(pmt)}',
+              ),
+              Text(
+                'Expected Amortized Balance (${_dateFormat.format(now)}): ${_moneyFormat.format(expectedBal)}',
+              ),
+              Text(
+                'Actual Outstanding Balance: ${_moneyFormat.format(rec.outstandingBalance)}',
+              ),
+              if (shortfall > 0)
+                Text(
+                  'Amortization Lag vs. Today: ${_moneyFormat.format(shortfall)}',
+                  style: TextStyle(
+                    color: Colors.red.shade700,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              const Divider(height: 16),
+              Text(
+                'Accrued Interest (to ${_dateFormat.format(now)}): ${_moneyFormat.format(accrued)}',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w800,
+                  color: _awashNavyDark,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Annualized Interest on Outstanding: ${_moneyFormat.format(annual)} / yr',
+                style: const TextStyle(fontSize: 12, color: Colors.black87),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                rec.interestCalculationSummary(now),
+                style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+              ),
+            ],
+          ),
         ),
         actions: [
           TextButton(
@@ -1111,64 +1218,98 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   }
 
   Future<void> _openAmendStatusDialog(LoanFollowupRecord rec, DateTime now) async {
-    if (!widget.staffRole.canAmendStatus || _crossBranchBlocked) return;
+    if (!_resolvedRole.canAmendStatus || _crossBranchBlocked) return;
 
     const choices = ['Auto', 'Normal', 'Pass', 'SM', 'NPL'];
     String selected = rec.statusOverride ?? 'Auto';
+    final remController =
+        TextEditingController(text: rec.remainingRepaymentsCount.toString());
+    final outController =
+        TextEditingController(text: rec.outstandingBalance.toStringAsFixed(2));
+    final arrController =
+        TextEditingController(text: rec.arrearsAmount.toStringAsFixed(2));
 
-    final chosen = await showDialog<String>(
+    final result = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
           title: const Text(
-            'Amend Loan Follow-Up Status',
+            'Update / Amend Loan Follow-Up',
             style: TextStyle(
               color: _awashNavy,
               fontWeight: FontWeight.w800,
               fontSize: 15,
             ),
           ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '${rec.borrowerName} · ${rec.branchName}',
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Remaining Repayments: ${rec.remainingRepaymentsCount}/${rec.totalRepaymentsCount}',
-                style: TextStyle(fontSize: 11.5, color: Colors.grey.shade700),
-              ),
-              Text(
-                'Calculated by schedule: ${rec.computedClassificationStatus(now)}',
-                style: TextStyle(fontSize: 11.5, color: Colors.grey.shade700),
-              ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: choices.map((opt) {
-                  final active = selected == opt;
-                  return ChoiceChip(
-                    label: Text(opt),
-                    selected: active,
-                    selectedColor: _awashOrange,
-                    labelStyle: TextStyle(
-                      color: active ? Colors.white : _awashNavyDark,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 12,
-                    ),
-                    onSelected: (_) => setDialogState(() => selected = opt),
-                  );
-                }).toList(),
-              ),
-            ],
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${rec.borrowerName} · ${rec.branchName}',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Today (${_dateFormat.format(now)}) Amortized Exp.: ${_moneyFormat.format(rec.expectedAmortizedBalanceAsOf(now))} · Auto: ${rec.computedClassificationStatus(now)}',
+                  style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: choices.map((opt) {
+                    final active = selected == opt;
+                    return ChoiceChip(
+                      label: Text(opt),
+                      selected: active,
+                      selectedColor: _awashOrange,
+                      labelStyle: TextStyle(
+                        color: active ? Colors.white : _awashNavyDark,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 11.5,
+                      ),
+                      onSelected: (_) => setDialogState(() => selected = opt),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: remController,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: 'Remaining Repayments (of ${rec.totalRepaymentsCount})',
+                    isDense: true,
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: outController,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'Outstanding Balance',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: arrController,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'Arrears Amount',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ),
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
+              onPressed: () => Navigator.of(ctx).pop(false),
               child: const Text('Cancel'),
             ),
             ElevatedButton(
@@ -1176,7 +1317,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                 backgroundColor: _awashNavy,
                 foregroundColor: Colors.white,
               ),
-              onPressed: () => Navigator.of(ctx).pop(selected),
+              onPressed: () => Navigator.of(ctx).pop(true),
               child: const Text('Save & Sync'),
             ),
           ],
@@ -1184,13 +1325,25 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       ),
     );
 
-    if (chosen == null || !mounted) return;
+    if (result != true || !mounted) return;
+
+    final parsedRem =
+        int.tryParse(remController.text.trim()) ?? rec.remainingRepaymentsCount;
+    final parsedOut = double.tryParse(
+            outController.text.replaceAll(',', '').trim()) ??
+        rec.outstandingBalance;
+    final parsedArr = double.tryParse(
+            arrController.text.replaceAll(',', '').trim()) ??
+        rec.arrearsAmount;
 
     setState(() {
-      rec.amendStatus(
-        newStatus: chosen,
+      rec.amendRecord(
+        newStatus: selected,
+        newRemainingRepayments: parsedRem,
+        newOutstandingBalance: parsedOut,
+        newArrearsAmount: parsedArr,
         referenceDate: now,
-        actorRoleLabel: widget.staffRole.label,
+        actorRoleLabel: _resolvedRole.label,
       );
     });
     await _persistCurrentDocument(changedRecord: rec);
@@ -1201,7 +1354,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         backgroundColor: _awashNavy,
         behavior: SnackBarBehavior.floating,
         content: Text(
-          'Status updated to ${rec.classificationStatus(now)} for ${rec.borrowerName} (${_effectiveBranchName}).',
+          'Updated ${rec.borrowerName}: ${rec.classificationStatus(now)} · ${rec.remainingRepaymentsCount} left.',
           style: const TextStyle(color: Colors.white),
         ),
       ),
@@ -1209,7 +1362,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   }
 
   Future<void> _deleteSavedDocument() async {
-    if (!widget.staffRole.canManageBranchSheet || _crossBranchBlocked) return;
+    if (!_resolvedRole.canManageBranchSheet || _crossBranchBlocked) return;
     setState(() {
       _records.clear();
       _loadedFileName = null;
@@ -1439,7 +1592,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   }
 
   Future<void> _handleUploadSheet() async {
-    if (!widget.staffRole.canManageBranchSheet || _crossBranchBlocked) {
+    if (!_resolvedRole.canManageBranchSheet || _crossBranchBlocked) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
@@ -2324,41 +2477,49 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final screenWidth = MediaQuery.of(context).size.width;
+    final screenHeight = MediaQuery.of(context).size.height;
+
     if (_crossBranchBlocked) {
-      return Scaffold(
-        backgroundColor: _awashSurface,
-        appBar: AppBar(
-          backgroundColor: _awashNavy,
-          foregroundColor: Colors.white,
-          toolbarHeight: 46,
-          title: const Text(
-            'Access Restricted',
-            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-          ),
-        ),
-        body: Center(
-          child: Container(
-            margin: const EdgeInsets.all(16),
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.red.shade300),
+      return SizedBox(
+        width: screenWidth,
+        height: screenHeight,
+        child: Scaffold(
+          backgroundColor: _awashSurface,
+          appBar: AppBar(
+            backgroundColor: _awashNavy,
+            foregroundColor: Colors.white,
+            toolbarHeight: 46,
+            title: const Text(
+              'Access Restricted',
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.lock_rounded, color: Colors.red.shade700, size: 36),
-                const SizedBox(height: 8),
-                Text(
-                  'You are assigned to $_effectiveBranchName (${widget.staffRole.label}). You cannot view or check another branch\'s loan follow-up.',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
+          ),
+          body: Center(
+            child: Container(
+              margin: const EdgeInsets.all(14),
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.red.shade300),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.lock_rounded, color: Colors.red.shade700, size: 36),
+                  const SizedBox(height: 8),
+                  Text(
+                    'You are assigned to $_effectiveBranchName (${_resolvedRole.label}). Users of other branches cannot view or access this branch\'s information.',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -2378,80 +2539,94 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     final nplCount =
         rows.where((r) => r.classificationStatus(now) == 'NPL').length;
 
-    return Scaffold(
-      backgroundColor: _awashSurface,
-      appBar: AppBar(
-        backgroundColor: _awashNavy,
-        foregroundColor: Colors.white,
-        toolbarHeight: 46,
-        title: Row(
-          children: [
-            const Text(
-              'Loan Followup',
-              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-            ),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                '$_effectiveBranchName · ${widget.staffRole.label}',
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Color(0xFFFFB86C),
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
+    return SizedBox(
+      width: screenWidth,
+      height: screenHeight,
+      child: Scaffold(
+        backgroundColor: _awashSurface,
+        appBar: AppBar(
+          backgroundColor: _awashNavy,
+          foregroundColor: Colors.white,
+          toolbarHeight: 46,
+          title: Row(
+            children: [
+              const Text(
+                'Loan Followup',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  '$_effectiveBranchName · ${_resolvedRole.label}',
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Color(0xFFFFB86C),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
-            ),
+            ],
+          ),
+          actions: [
+            if (_resolvedRole.canManageBranchSheet) ...[
+              TextButton.icon(
+                onPressed: _isLoadingFile ? null : _handleUploadSheet,
+                icon: const Icon(
+                  Icons.upload_file_rounded,
+                  color: Color(0xFFFFB86C),
+                  size: 16,
+                ),
+                label: const Text(
+                  'Upload',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+              if (_records.isNotEmpty)
+                IconButton(
+                  tooltip: 'Delete Saved Branch Sheet',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: _deleteSavedDocument,
+                  icon: const Icon(
+                    Icons.delete_outline_rounded,
+                    color: Colors.white,
+                    size: 18,
+                  ),
+                ),
+            ],
           ],
         ),
-        actions: [
-          if (widget.staffRole.canManageBranchSheet) ...[
-            TextButton.icon(
-              onPressed: _isLoadingFile ? null : _handleUploadSheet,
-              icon: const Icon(
-                Icons.upload_file_rounded,
-                color: Color(0xFFFFB86C),
-                size: 16,
-              ),
-              label: const Text(
-                'Upload',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 12,
-                ),
-              ),
-            ),
-            if (_records.isNotEmpty)
-              IconButton(
-                tooltip: 'Delete Saved Branch Sheet',
-                visualDensity: VisualDensity.compact,
-                onPressed: _deleteSavedDocument,
-                icon: const Icon(
-                  Icons.delete_outline_rounded,
-                  color: Colors.white,
-                  size: 18,
-                ),
-              ),
-          ],
-        ],
-      ),
-      body: SizedBox.expand(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(6, 4, 6, 6),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _buildCompactTopRow(),
-              if (_loadedFileName != null || _uploadError != null) ...[
+        body: SizedBox(
+          width: screenWidth,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(6, 4, 6, 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildCompactTopRow(),
+                if (_loadedFileName != null || _uploadError != null) ...[
+                  const SizedBox(height: 4),
+                  _buildStatusBanner(),
+                ],
                 const SizedBox(height: 4),
-                _buildStatusBanner(),
-              ],
-              const SizedBox(height: 4),
-              if (_showDashboardView)
-                Expanded(
-                  child: _buildDashboardContent(
-                    now: now,
+                if (_showDashboardView)
+                  Expanded(
+                    child: _buildDashboardContent(
+                      now: now,
+                      total: rows.length,
+                      normal: normalCount,
+                      arrears: arrearsCount,
+                      pass: passCount,
+                      sm: smCount,
+                      npl: nplCount,
+                    ),
+                  )
+                else ...[
+                  _buildSummaryChips(
                     total: rows.length,
                     normal: normalCount,
                     arrears: arrearsCount,
@@ -2459,28 +2634,19 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                     sm: smCount,
                     npl: nplCount,
                   ),
-                )
-              else ...[
-                _buildSummaryChips(
-                  total: rows.length,
-                  normal: normalCount,
-                  arrears: arrearsCount,
-                  pass: passCount,
-                  sm: smCount,
-                  npl: nplCount,
-                ),
-                const SizedBox(height: 4),
-                _buildSearchAndFilter(),
-                const SizedBox(height: 4),
-                Expanded(
-                  child: _isRestoring
-                      ? const Center(child: CircularProgressIndicator())
-                      : rows.isEmpty
-                          ? _buildEmptyCard()
-                          : _buildScrollableLoanDataTable(rows, now),
-                ),
+                  const SizedBox(height: 4),
+                  _buildSearchAndFilter(),
+                  const SizedBox(height: 4),
+                  Expanded(
+                    child: _isRestoring
+                        ? const Center(child: CircularProgressIndicator())
+                        : rows.isEmpty
+                            ? _buildEmptyCard()
+                            : _buildScrollableLoanDataTable(rows, now),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -2658,6 +2824,10 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         branchRows.fold<double>(0, (sum, r) => sum + r.loanAmount);
     final totalOutstanding =
         branchRows.fold<double>(0, (sum, r) => sum + r.outstandingBalance);
+    final totalExpectedAmortized = branchRows.fold<double>(
+      0,
+      (sum, r) => sum + r.expectedAmortizedBalanceAsOf(now),
+    );
     final totalArrears =
         branchRows.fold<double>(0, (sum, r) => sum + r.arrearsAmount);
     final totalAccruedInterest = branchRows.fold<double>(
@@ -2696,6 +2866,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                     children: [
                       const Text(
                         'AWASH BANK · BRANCH PORTFOLIO DASHBOARD',
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: _awashOrange,
                           fontSize: 9.5,
@@ -2704,7 +2875,8 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                         ),
                       ),
                       Text(
-                        '$_effectiveBranchName · ${_dateFormat.format(now)}',
+                        '$_effectiveBranchName · Today ${_dateFormat.format(now)}',
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 13,
@@ -2714,6 +2886,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                     ],
                   ),
                 ),
+                const SizedBox(width: 6),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
@@ -2751,15 +2924,21 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                   ),
                   _metricCard(
                     width: cardWidth,
-                    title: 'Total Outstanding Balance',
+                    title: 'Actual Outstanding',
                     value: _moneyFormat.format(totalOutstanding),
                     accent: _awashOrange,
                   ),
                   _metricCard(
                     width: cardWidth,
+                    title: 'Amortized Exp. Balance',
+                    value: _moneyFormat.format(totalExpectedAmortized),
+                    accent: _awashNavyDark,
+                  ),
+                  _metricCard(
+                    width: cardWidth,
                     title: 'System Calc. Interest',
                     value: _moneyFormat.format(totalAccruedInterest),
-                    accent: _awashNavyDark,
+                    accent: Colors.teal.shade700,
                   ),
                   _metricCard(
                     width: cardWidth,
@@ -2770,14 +2949,8 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                   _metricCard(
                     width: cardWidth,
                     title: 'Normal / Arrears',
-                    value: '$normal Normal · $arrears Arrears',
+                    value: '$normal Normal · $arrears Arrears ($pass P · $sm SM · $npl NPL)',
                     accent: Colors.green.shade700,
-                  ),
-                  _metricCard(
-                    width: cardWidth,
-                    title: 'Pass / SM / NPL',
-                    value: '$pass Pass · $sm SM · $npl NPL',
-                    accent: Colors.deepOrange.shade800,
                   ),
                 ],
               );
@@ -2868,7 +3041,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: accent,
-              fontSize: 12,
+              fontSize: 11.5,
               fontWeight: FontWeight.w800,
             ),
           ),
@@ -3063,7 +3236,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         children: [
           Expanded(
             child: Text(
-              '$_effectiveBranchName · $_loadedFileName (${_visibleRecords.length} loans · Rem. Repayments = # left)',
+              '$_effectiveBranchName · $_loadedFileName (${_visibleRecords.length} loans · # = Rem. Repayments)',
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 color: _awashNavyDark,
@@ -3072,7 +3245,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
               ),
             ),
           ),
-          if (widget.staffRole.canManageBranchSheet)
+          if (_resolvedRole.canManageBranchSheet)
             InkWell(
               onTap: _deleteSavedDocument,
               child: Padding(
@@ -3093,7 +3266,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   }
 
   Widget _buildEmptyCard() {
-    final canUpload = widget.staffRole.canManageBranchSheet;
+    final canUpload = _resolvedRole.canManageBranchSheet;
     return Center(
       child: Container(
         padding: const EdgeInsets.all(18),
@@ -3142,7 +3315,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     required List<LoanFollowupRecord> rows,
     required DateTime now,
   }) {
-    final canAmend = widget.staffRole.canAmendStatus && !_crossBranchBlocked;
+    final canAmend = _resolvedRole.canAmendStatus && !_crossBranchBlocked;
     final columns = <DataColumn>[
       const DataColumn(label: Text('Account Number')),
       const DataColumn(label: Text('Borrower Name')),
@@ -3163,40 +3336,11 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
 
     return Container(
       color: Colors.white,
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.all(8),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: _awashNavy,
-              borderRadius: BorderRadius.circular(7),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text(
-                  'AWASH BANK · ',
-                  style: TextStyle(
-                    color: _awashOrange,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 11.5,
-                  ),
-                ),
-                Text(
-                  '$_effectiveBranchName — Loan Followup (${rows.length} records · ${_dateFormat.format(now)})',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 11.5,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 6),
           DataTable(
             headingRowHeight: 38,
             dataRowMinHeight: 38,
@@ -3346,7 +3490,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                                   setState(
                                     () => rec.onTickPa(
                                       now,
-                                      actorRoleLabel: widget.staffRole.label,
+                                      actorRoleLabel: _resolvedRole.label,
                                     ),
                                   );
                                   await _persistCurrentDocument(
@@ -3368,7 +3512,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                                   setState(
                                     () => rec.onTickNp(
                                       now,
-                                      actorRoleLabel: widget.staffRole.label,
+                                      actorRoleLabel: _resolvedRole.label,
                                     ),
                                   );
                                   await _persistCurrentDocument(
@@ -3455,11 +3599,46 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: _awashNavy.withAlpha(45)),
       ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: SingleChildScrollView(
-          child: _buildFullTableCaptureBody(rows: rows, now: now),
-        ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            color: _awashNavy,
+            child: Row(
+              children: [
+                const Text(
+                  'AWASH BANK · ',
+                  style: TextStyle(
+                    color: _awashOrange,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 11,
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    '$_effectiveBranchName — Loan Followup (${rows.length} · ${_dateFormat.format(now)})',
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 11,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SingleChildScrollView(
+                child: _buildFullTableCaptureBody(rows: rows, now: now),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
