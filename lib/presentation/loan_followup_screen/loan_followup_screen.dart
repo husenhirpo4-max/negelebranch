@@ -35,7 +35,10 @@ enum BranchStaffRole {
     }
   }
 
-  bool get canManageBranchSheet => this == BranchStaffRole.branchManager;
+  bool get canManageBranchSheet =>
+      this == BranchStaffRole.branchManager ||
+      this == BranchStaffRole.relationshipOfficer;
+
   bool get canAmendStatus =>
       this == BranchStaffRole.branchManager ||
       this == BranchStaffRole.relationshipOfficer;
@@ -636,6 +639,28 @@ class LoanFollowupRecord {
     return DateTime(year, month, day);
   }
 
+  /// Total number of repayments across the tenure based on tenure & repayment mode.
+  /// Example: 3 Years + Quarterly -> 12; 5 Years + Semiannually -> 10.
+  int get totalRepaymentsCount {
+    final t = tenure;
+    final totalMonths = (t.years * 12 + t.months).round();
+    if (totalMonths > 0) {
+      final exactPeriods = totalMonths / repaymentMode.monthsPerPeriod;
+      if ((exactPeriods - exactPeriods.round()).abs() < 0.05) {
+        return exactPeriods.round().clamp(1, 1200);
+      }
+    }
+    return scheduledInstallmentDates.length.clamp(1, 1200);
+  }
+
+  /// Remaining repayments to be paid (decrements as customer pays via Pa,
+  /// e.g., 12 -> 11 -> 10... or 10 -> 9 -> 8...).
+  int get remainingRepaymentsCount {
+    final total = totalRepaymentsCount;
+    final paid = paidTermsCount.clamp(0, total);
+    return (total - paid).clamp(0, total);
+  }
+
   List<DateTime> get scheduledInstallmentDates {
     final start = _dateOnly(startingDate);
     final end = _dateOnly(endDate);
@@ -667,36 +692,13 @@ class LoanFollowupRecord {
     return schedule[idx];
   }
 
-  List<DateTime> _allDueDatesUpTo(DateTime referenceDate) {
-    final today = _dateOnly(referenceDate);
-    final dueDates = <DateTime>[];
-    for (final d in scheduledInstallmentDates) {
-      if (!d.isAfter(today)) {
-        dueDates.add(d);
-      } else {
-        break;
-      }
-    }
-    return dueDates;
-  }
-
-  List<DateTime> unpaidDueDates(DateTime referenceDate) {
-    final allDue = _allDueDatesUpTo(referenceDate);
-    final skip = paidTermsCount.clamp(0, allDue.length);
-    final remaining = allDue.sublist(skip);
-
-    if (remaining.isEmpty && noPaymentRecorded) {
-      final termIdx = paidTermsCount.clamp(0, totalPeriodsInTenure - 1);
-      return [scheduledInstallmentDates[termIdx]];
-    }
-    return remaining;
-  }
-
+  /// Active target installment date aligned with remaining repayments & date countdown.
   DateTime activeDueDate(DateTime referenceDate) {
-    final unpaid = unpaidDueDates(referenceDate);
-    if (unpaid.isNotEmpty) return unpaid.first;
-    final nextTerm = (paidTermsCount + 1).clamp(1, totalPeriodsInTenure);
-    return dueDateForTerm(nextTerm);
+    final schedule = scheduledInstallmentDates;
+    if (schedule.isEmpty) return _dateOnly(endDate);
+    final paid = paidTermsCount.clamp(0, schedule.length);
+    final idx = paid.clamp(0, schedule.length - 1);
+    return schedule[idx];
   }
 
   int daysDeltaFromDueDate(DateTime referenceDate) {
@@ -706,8 +708,7 @@ class LoanFollowupRecord {
   }
 
   String computedClassificationStatus(DateTime referenceDate) {
-    final unpaid = unpaidDueDates(referenceDate);
-    if (unpaid.isEmpty) return 'Normal';
+    if (remainingRepaymentsCount == 0) return 'Normal';
     final deltaDays = daysDeltaFromDueDate(referenceDate);
     if (deltaDays <= 0) return 'Normal';
     if (deltaDays <= 30) return 'Pass';
@@ -725,41 +726,35 @@ class LoanFollowupRecord {
     final st = classificationStatus(referenceDate);
     if (st == 'Normal') return false;
     if (st == 'Pass' || st == 'SM' || st == 'NPL') return true;
-    final unpaid = unpaidDueDates(referenceDate);
-    if (unpaid.isEmpty) return false;
     return daysDeltaFromDueDate(referenceDate) > 0;
   }
 
+  /// Shows Pa as ticked only when all repayments are cleared (0 remaining).
   bool paTicked(DateTime referenceDate) {
-    if (noPaymentRecorded) return false;
-    final dueUpToToday = _allDueDatesUpTo(referenceDate).length;
-    if (dueUpToToday > 0) return paidTermsCount >= dueUpToToday;
-    return paidTermsCount > 0;
+    return remainingRepaymentsCount == 0 && !noPaymentRecorded;
   }
 
+  /// Shows Np as ticked whenever repayments remain / are due.
   bool npTicked(DateTime referenceDate) {
-    if (noPaymentRecorded) return true;
-    final dueUpToToday = _allDueDatesUpTo(referenceDate).length;
-    if (dueUpToToday > 0) return paidTermsCount < dueUpToToday;
-    return false;
+    return noPaymentRecorded || remainingRepaymentsCount > 0;
   }
 
+  /// Customer came and paid: tap Pa -> decrements remaining repayments by 1
+  /// (e.g. 12 -> 11, 10 -> 9), updates due date countdown & status.
   void onTickPa(DateTime referenceDate, {required String actorRoleLabel}) {
-    noPaymentRecorded = false;
-    statusOverride = 'Normal';
-    updatedByRole = actorRoleLabel;
-    updatedAt = DateTime.now();
-    final dueUpToToday = _allDueDatesUpTo(referenceDate).length;
-    if (dueUpToToday > paidTermsCount) {
-      paidTermsCount = dueUpToToday;
-    } else if (paidTermsCount < totalPeriodsInTenure) {
+    final maxTerms = totalRepaymentsCount;
+    if (paidTermsCount < maxTerms) {
       paidTermsCount++;
     }
+    noPaymentRecorded = remainingRepaymentsCount > 0;
+    statusOverride = null;
+    updatedByRole = actorRoleLabel;
+    updatedAt = DateTime.now();
   }
 
+  /// Customer did not pay / revert one paid repayment back to unpaid (Np).
   void onTickNp(DateTime referenceDate, {required String actorRoleLabel}) {
-    final dueUpToToday = _allDueDatesUpTo(referenceDate).length;
-    if (paidTermsCount > 0 && paidTermsCount >= dueUpToToday) {
+    if (paidTermsCount > 0) {
       paidTermsCount--;
     }
     noPaymentRecorded = true;
@@ -785,16 +780,15 @@ class LoanFollowupRecord {
     statusOverride = clean;
     if (clean == 'Normal') {
       noPaymentRecorded = false;
-      final dueUpToToday = _allDueDatesUpTo(referenceDate).length;
-      if (dueUpToToday > paidTermsCount) {
-        paidTermsCount = dueUpToToday;
-      }
     } else {
       noPaymentRecorded = true;
     }
   }
 
   String overLeftDateColumnText(DateTime referenceDate) {
+    if (remainingRepaymentsCount == 0) {
+      return 'Settled (0 left)';
+    }
     final delta = daysDeltaFromDueDate(referenceDate);
     if (delta > 0) {
       return '$delta ${delta == 1 ? 'day' : 'days'} over';
@@ -864,6 +858,15 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
 
   String get _effectiveBranchKey => normalizeBranchKey(_effectiveBranchName);
 
+  bool get _hasCrossBranchMismatch {
+    final requested = normalizeBranchKey(widget.branchName);
+    final session = normalizeBranchKey(widget.sessionBranchName);
+    if (requested.isNotEmpty && session.isNotEmpty && requested != session) {
+      return true;
+    }
+    return false;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -879,7 +882,10 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
           ? oldWidget.sessionBranchName
           : oldWidget.branchName,
     );
-    if (oldKey != _effectiveBranchKey || oldWidget.staffRole != widget.staffRole) {
+    if (oldKey != _effectiveBranchKey ||
+        oldWidget.staffRole != widget.staffRole ||
+        normalizeBranchKey(oldWidget.branchName) !=
+            normalizeBranchKey(widget.branchName)) {
       _remoteSub?.cancel();
       _enforceBranchScopeAndLoad();
       _attachLiveBranchSync();
@@ -893,11 +899,12 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   }
 
   void _attachLiveBranchSync() {
+    if (_crossBranchBlocked) return;
     final streamFn = widget.syncBridge?.subscribeBranchUpdates;
     if (streamFn == null) return;
 
     _remoteSub = streamFn(_effectiveBranchKey).listen((payload) {
-      if (!mounted) return;
+      if (!mounted || _crossBranchBlocked) return;
       final incomingBranchKey = normalizeBranchKey(
         (payload['branchName'] ?? payload['branch_name'] ?? '').toString(),
       );
@@ -929,12 +936,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   }
 
   Future<void> _enforceBranchScopeAndLoad() async {
-    final requestedKey = normalizeBranchKey(widget.branchName);
-    final allowedKey = _effectiveBranchKey;
-
-    if (requestedKey.isNotEmpty &&
-        allowedKey.isNotEmpty &&
-        requestedKey != allowedKey) {
+    if (_hasCrossBranchMismatch) {
       setState(() {
         _crossBranchBlocked = true;
         _records.clear();
@@ -943,6 +945,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
       return;
     }
 
+    final allowedKey = _effectiveBranchKey;
     setState(() {
       _crossBranchBlocked = false;
       _isRestoring = true;
@@ -1020,6 +1023,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   }
 
   Future<void> _persistCurrentDocument({LoanFollowupRecord? changedRecord}) async {
+    if (_crossBranchBlocked) return;
     final branchKey = _effectiveBranchKey;
     if (_records.isEmpty) {
       await _LoanPersistenceStore.clearForBranch(branchKey);
@@ -1107,7 +1111,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   }
 
   Future<void> _openAmendStatusDialog(LoanFollowupRecord rec, DateTime now) async {
-    if (!widget.staffRole.canAmendStatus) return;
+    if (!widget.staffRole.canAmendStatus || _crossBranchBlocked) return;
 
     const choices = ['Auto', 'Normal', 'Pass', 'SM', 'NPL'];
     String selected = rec.statusOverride ?? 'Auto';
@@ -1133,6 +1137,10 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                 style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 4),
+              Text(
+                'Remaining Repayments: ${rec.remainingRepaymentsCount}/${rec.totalRepaymentsCount}',
+                style: TextStyle(fontSize: 11.5, color: Colors.grey.shade700),
+              ),
               Text(
                 'Calculated by schedule: ${rec.computedClassificationStatus(now)}',
                 style: TextStyle(fontSize: 11.5, color: Colors.grey.shade700),
@@ -1201,7 +1209,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   }
 
   Future<void> _deleteSavedDocument() async {
-    if (!widget.staffRole.canManageBranchSheet) return;
+    if (!widget.staffRole.canManageBranchSheet || _crossBranchBlocked) return;
     setState(() {
       _records.clear();
       _loadedFileName = null;
@@ -1220,6 +1228,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   }
 
   List<LoanFollowupRecord> get _visibleRecords {
+    if (_crossBranchBlocked) return const [];
     final now = DateTime.now();
     final allowedBranch = _effectiveBranchKey;
 
@@ -1308,7 +1317,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     required bool isDashboard,
     required String baseFileName,
   }) async {
-    if (_isExportingPng) return;
+    if (_isExportingPng || _crossBranchBlocked) return;
     final rows = List<LoanFollowupRecord>.from(_visibleRecords);
     if (rows.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1430,11 +1439,11 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   }
 
   Future<void> _handleUploadSheet() async {
-    if (!widget.staffRole.canManageBranchSheet) {
+    if (!widget.staffRole.canManageBranchSheet || _crossBranchBlocked) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Only the Branch Manager can upload or replace the branch loan sheet.',
+            'Only the Branch Manager or Relationship Officer of this branch can upload or replace the branch loan sheet.',
           ),
           behavior: SnackBarBehavior.floating,
         ),
@@ -3054,7 +3063,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
         children: [
           Expanded(
             child: Text(
-              '$_effectiveBranchName · $_loadedFileName (${_visibleRecords.length} loans · Pa = Paid · Np = Not Paid)',
+              '$_effectiveBranchName · $_loadedFileName (${_visibleRecords.length} loans · Rem. Repayments = # left)',
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
                 color: _awashNavyDark,
@@ -3133,7 +3142,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
     required List<LoanFollowupRecord> rows,
     required DateTime now,
   }) {
-    final canAmend = widget.staffRole.canAmendStatus;
+    final canAmend = widget.staffRole.canAmendStatus && !_crossBranchBlocked;
     final columns = <DataColumn>[
       const DataColumn(label: Text('Account Number')),
       const DataColumn(label: Text('Borrower Name')),
@@ -3201,7 +3210,10 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
               final color = _badgeColor(status);
               final pa = rec.paTicked(now);
               final np = rec.npTicked(now);
-              final isOverdue = rec.daysDeltaFromDueDate(now) > 0;
+              final remCount = rec.remainingRepaymentsCount;
+              final totalCount = rec.totalRepaymentsCount;
+              final isOverdue =
+                  remCount > 0 && rec.daysDeltaFromDueDate(now) > 0;
               final displayContact = rec.formattedContact;
               final calcInterest = rec.calculatedInterestOnOutstanding(now);
 
@@ -3325,7 +3337,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                         _tickBox(
                           label: 'Pa',
                           tooltip: canAmend
-                              ? 'Term payment paid'
+                              ? 'Customer paid: decrease remaining repayments ($remCount of $totalCount left)'
                               : 'Read-only view',
                           isTicked: pa,
                           color: Colors.green.shade700,
@@ -3347,7 +3359,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                         _tickBox(
                           label: 'Np',
                           tooltip: canAmend
-                              ? 'No term payment paid / unpaid'
+                              ? 'Not paid / step back unpaid ($remCount of $totalCount left)'
                               : 'Read-only view',
                           isTicked: np,
                           color: Colors.red.shade700,
@@ -3364,6 +3376,28 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
                                   );
                                 }
                               : null,
+                        ),
+                        const SizedBox(width: 5),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _awashNavy.withAlpha(14),
+                            borderRadius: BorderRadius.circular(5),
+                            border: Border.all(
+                              color: _awashNavy.withAlpha(65),
+                            ),
+                          ),
+                          child: Text(
+                            '$remCount',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: _awashNavyDark,
+                            ),
+                          ),
                         ),
                       ],
                     ),
