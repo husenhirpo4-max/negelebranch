@@ -13,6 +13,15 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:web/web.dart' as web;
 
+typedef BranchUpdatePayload = Map<String, dynamic>;
+typedef BranchUpdateSubscriber = Stream<BranchUpdatePayload> Function(
+  String branchKey,
+);
+typedef BranchRecordPublisher = Future<void> Function(
+  String branchKey,
+  LoanFollowupRecord record,
+);
+
 enum BranchStaffRole {
   branchManager,
   relationshipOfficer;
@@ -488,7 +497,7 @@ class LoanFollowupRecord {
     String interestText = '',
     required this.outstandingBalance,
     required this.arrearsAmount,
-    required String contactText,
+    required this.contactText,
     this.paidTermsCount = 0,
     this.noPaymentRecorded = false,
     this.statusOverride,
@@ -795,10 +804,8 @@ class LoanFollowupRecord {
 }
 
 class BranchFollowupSyncBridge {
-  final Stream> Function(String branchKey)?
-      subscribeBranchUpdates;
-  final Future<void> Function(String branchKey, LoanFollowupRecord record)?
-      publishRecordUpdate;
+  final BranchUpdateSubscriber? subscribeBranchUpdates;
+  final BranchRecordPublisher? publishRecordUpdate;
 
   const BranchFollowupSyncBridge({
     this.subscribeBranchUpdates,
@@ -832,7 +839,7 @@ class _LoanFollowupScreenState extends State<LoanFollowupScreen> {
   static const Color _awashSurface = Color(0xFFF4F7FB);
 
   final List<LoanFollowupRecord> _records = [];
-  StreamSubscription>? _remoteSub;
+  StreamSubscription<BranchUpdatePayload>? _remoteSub;
 
   String _selectedFilter = 'All';
   String _searchText = '';
