@@ -107,6 +107,51 @@ class AppRoutes {
   static const String businessCardScreen = '/business-card-screen';
 }
 
+CustomTransitionPage<void> _slidePage({
+  required LocalKey key,
+  required Widget child,
+}) {
+  return CustomTransitionPage<void>(
+    key: key,
+    child: child,
+    transitionsBuilder: (context, animation, secondaryAnimation, child) {
+      return SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(1, 0),
+          end: Offset.zero,
+        ).animate(
+          CurvedAnimation(
+            parent: animation,
+            curve: Curves.easeOutCubic,
+          ),
+        ),
+        child: child,
+      );
+    },
+    transitionDuration: const Duration(milliseconds: 280),
+  );
+}
+
+CustomTransitionPage<void> _fadePage({
+  required LocalKey key,
+  required Widget child,
+}) {
+  return CustomTransitionPage<void>(
+    key: key,
+    child: child,
+    transitionsBuilder: (context, animation, secondaryAnimation, child) {
+      return FadeTransition(
+        opacity: CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+        ),
+        child: child,
+      );
+    },
+    transitionDuration: const Duration(milliseconds: 280),
+  );
+}
+
 final GoRouter appRouter = GoRouter(
   initialLocation: AppRoutes.initial,
   redirect: (context, state) {
@@ -115,12 +160,8 @@ final GoRouter appRouter = GoRouter(
         state.matchedLocation == AppRoutes.initial ||
         state.matchedLocation == AppRoutes.signUpLoginScreen;
 
-    // Not logged in and trying to see a protected page → back to login.
     if (!isLoggedIn && !isLoginPage) return AppRoutes.initial;
 
-    // Already logged in (typically via a restored "Remember Me" session)
-    // and the router is trying to show the login screen → forward
-    // straight to the home screen instead.
     if (isLoggedIn && isLoginPage) {
       final user = SupabaseService.instance.currentUser;
       if (user?.isRestrictedSession == true) {
@@ -129,7 +170,6 @@ final GoRouter appRouter = GoRouter(
       return AppRoutes.homeScreen;
     }
 
-    // Restricted session: only allow Rpt Details screen
     final user = SupabaseService.instance.currentUser;
     if (user?.isRestrictedSession == true && !isLoginPage) {
       if (state.matchedLocation != AppRoutes.reportDetailsScreen) {
@@ -142,638 +182,283 @@ final GoRouter appRouter = GoRouter(
   routes: [
     GoRoute(
       path: AppRoutes.initial,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _fadePage(
         key: state.pageKey,
         child: const SignUpLoginScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return FadeTransition(
-            opacity: CurvedAnimation(
-              parent: animation,
-              curve: Curves.easeOutCubic,
-            ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     GoRoute(
       path: AppRoutes.signUpLoginScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _fadePage(
         key: state.pageKey,
         child: const SignUpLoginScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return FadeTransition(
-            opacity: CurvedAnimation(
-              parent: animation,
-              curve: Curves.easeOutCubic,
-            ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     // Change Password — accessible to all logged-in users
     GoRoute(
       path: AppRoutes.changePasswordScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const ChangePasswordScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     // Manager Staff Panel
     GoRoute(
       path: AppRoutes.managerStaffPanelScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const ManagerStaffPanelScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     // Branch Manager Reports
     GoRoute(
       path: AppRoutes.branchManagerReportsScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const BranchManagerReportsScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     // Password Change Activity — Branch Manager only
     GoRoute(
       path: AppRoutes.passwordChangeActivityScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const PasswordChangeActivityScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     GoRoute(
       path: AppRoutes.taskDashboardScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const TaskDashboardScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     GoRoute(
       path: AppRoutes.performerRankingReportScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const PerformerRankingReportScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     GoRoute(
       path: AppRoutes.taskAssignmentReportScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const TaskAssignmentReportScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     GoRoute(
       path: AppRoutes.adminVersionScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const AdminVersionScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     GoRoute(
       path: AppRoutes.areaManagerRequestsScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const AreaManagerRequestsScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     // Action Menu
     GoRoute(
       path: AppRoutes.actionMenuScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const ActionMenuScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     GoRoute(
       path: AppRoutes.recognitionLetterScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const RecognitionLetterScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     GoRoute(
       path: AppRoutes.underperformanceLetterScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: UnderperformanceLetterScreen(
           letterType: (state.extra as String?) ?? 'underperformance_reminder',
         ),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     GoRoute(
       path: AppRoutes.letterHistoryScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const LetterHistoryScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     GoRoute(
       path: AppRoutes.myLettersScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const MyLettersScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     // Branch Management — Super Admin (hussienh) only
     GoRoute(
       path: AppRoutes.branchManagementScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const BranchManagementScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     // Ekub Report — hussienh (Arsi Negele Branch) only
     GoRoute(
       path: AppRoutes.ekubReportScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const EkubReportScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     // Info Menu — managers upload, employees view own docs
     GoRoute(
       path: AppRoutes.infoMenuScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const InfoMenuScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     // Activity Management — Super Admin (hussienh) only
     GoRoute(
       path: AppRoutes.activityManagementScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const ActivityManagementScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     // Telegram Settings — Employee
     GoRoute(
       path: AppRoutes.telegramSettingsScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const TelegramSettingsScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     // Telegram Delivery — Manager
     GoRoute(
       path: AppRoutes.telegramDeliveryScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const TelegramDeliveryScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     // Telegram Admin — Super Admin
     GoRoute(
       path: AppRoutes.telegramAdminScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const TelegramAdminScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     // Daily Notes & Reminders — Branch Managers only
     GoRoute(
       path: AppRoutes.dailyNotesScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const DailyNotesScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     // Manager Requests — Branch Managers only
     GoRoute(
       path: AppRoutes.managerRequestsScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const ManagerRequestsScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     // Plan Screen — hussienh and Arsi Negele employees
     GoRoute(
       path: AppRoutes.planScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const PlanScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     // Deposit → Deposit Performance (role-specific dashboards)
     GoRoute(
       path: AppRoutes.depositPerformanceScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const DepositPerformanceScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
-    // Loan Followup
+    // Loan Followup — Branch Manager & Relationship Officer (including "busked") on matching branch
     GoRoute(
       path: AppRoutes.loanFollowupScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
-        key: state.pageKey,
-        child: const LoanFollowupScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
+      pageBuilder: (context, state) {
+        final user = SupabaseService.instance.currentUser;
+        final sessionBranch = (user?.branch ?? '').trim();
+        final username = (user?.username ?? '').trim();
+        final isBusked = username.toLowerCase() == 'busked';
+        final isManager = user?.isManager ?? false;
+        final roleText = (user?.role ?? '').toLowerCase();
+        final isRelationshipOfficer = isBusked ||
+            roleText.contains('relationship') ||
+            roleText == 'ro';
+
+        final extraBranch = (state.extra is String)
+            ? (state.extra as String).trim()
+            : '';
+        final targetBranch =
+            extraBranch.isNotEmpty ? extraBranch : sessionBranch;
+
+        final sameBranch = targetBranch.isNotEmpty &&
+            sessionBranch.isNotEmpty &&
+            normalizeBranchKey(targetBranch) ==
+                normalizeBranchKey(sessionBranch);
+
+        final canAccess =
+            (isManager || isRelationshipOfficer) && sameBranch;
+
+        if (!canAccess) {
+          return _slidePage(
+            key: state.pageKey,
+            child: const _AccessDeniedScreen(feature: 'Loan Followup'),
           );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
-      ),
+        }
+
+        final resolvedRole = isBusked
+            ? BranchStaffRole.relationshipOfficer
+            : BranchStaffRole.parse(user?.role);
+
+        return _slidePage(
+          key: state.pageKey,
+          child: LoanFollowupScreen(
+            branchName: sessionBranch,
+            sessionBranchName: sessionBranch,
+            username: username,
+            staffRole: resolvedRole,
+          ),
+        );
+      },
     ),
     // Arsi Negele Branch Cascading Scorecard
     GoRoute(
       path: AppRoutes.arsiNegeleScorecard,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const ArsiNegeleScorecard(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     // Comparison — More → Plan → Comparison
     GoRoute(
       path: AppRoutes.comparisonScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const ComparisonScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     // Business Card — authorized managers only
     GoRoute(
       path: AppRoutes.businessCardScreen,
-      pageBuilder: (context, state) => CustomTransitionPage(
+      pageBuilder: (context, state) => _slidePage(
         key: state.pageKey,
         child: const BusinessCardScreen(),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          return SlideTransition(
-            position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
-                .animate(
-                  CurvedAnimation(
-                    parent: animation,
-                    curve: Curves.easeOutCubic,
-                  ),
-                ),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 280),
       ),
     ),
     StatefulShellRoute.indexedStack(
@@ -809,7 +494,6 @@ final GoRouter appRouter = GoRouter(
                 final isDirector = user?.isDirector ?? false;
                 final isAreaManager = user?.isAreaManager ?? false;
                 final isSuperAdmin = user?.isSuperAdmin ?? false;
-                // My Reports (approval dashboard) is manager/director/super_admin only
                 if (!isManager &&
                     !isDirector &&
                     !isAreaManager &&
@@ -859,23 +543,19 @@ final GoRouter appRouter = GoRouter(
                 final isEmployee =
                     !isManager && !isSuperAdmin && !isDirectorOrAreaManager;
 
-                // Director/Area Manager/SuperAdmin: never
                 if (isDirectorOrAreaManager || isSuperAdmin) {
                   return const NoTransitionPage(
                     child: _AccessDeniedScreen(feature: 'Ekub'),
                   );
                 }
-                // Non-Arsi Negele: never
                 if (!isArsiNegele) {
                   return const NoTransitionPage(
                     child: _AccessDeniedScreen(feature: 'Ekub'),
                   );
                 }
-                // Manager: always allowed
                 if (isManager) {
                   return const NoTransitionPage(child: EkubScreen());
                 }
-                // Employee: only on Saturday or Sunday
                 if (isEmployee) {
                   final weekday = DateTime.now().weekday;
                   final isWeekend =
@@ -903,20 +583,12 @@ final GoRouter appRouter = GoRouter(
               path: AppRoutes.employeesDataScreen,
               pageBuilder: (context, state) {
                 final user = SupabaseService.instance.currentUser;
-                final isManager = user?.isManager ?? false;
                 final isAreaManager = user?.isAreaManager ?? false;
-                // Area Manager: access denied to employees screen
                 if (isAreaManager) {
                   return const NoTransitionPage(
                     child: _AccessDeniedScreen(feature: 'Employees'),
                   );
                 }
-                // Super admin also gets full employees screen
-                final isSuperAdmin = user?.isSuperAdmin ?? false;
-                if (isManager || isSuperAdmin) {
-                  return const NoTransitionPage(child: EmployeesDataScreen());
-                }
-                // Staff: show a placeholder (notifications removed)
                 return const NoTransitionPage(child: EmployeesDataScreen());
               },
             ),
@@ -940,7 +612,6 @@ final GoRouter appRouter = GoRouter(
             ),
           ],
         ),
-        // Branch 9: Task Assignment (manager) / My Tasks (staff)
         StatefulShellBranch(
           routes: [
             GoRoute(
@@ -950,7 +621,6 @@ final GoRouter appRouter = GoRouter(
             ),
           ],
         ),
-        // Branch 10: My Tasks for staff
         StatefulShellBranch(
           routes: [
             GoRoute(
@@ -960,7 +630,6 @@ final GoRouter appRouter = GoRouter(
             ),
           ],
         ),
-        // Branch 11: Mapping Request (staff) / Manager Mapping Requests (manager)
         StatefulShellBranch(
           routes: [
             GoRoute(
@@ -970,7 +639,6 @@ final GoRouter appRouter = GoRouter(
                 final isManager = user?.isManager ?? false;
                 final isSuperAdmin = user?.isSuperAdmin ?? false;
                 final isAreaManager = user?.isAreaManager ?? false;
-                // Area Manager: access denied to mapping screen
                 if (isAreaManager) {
                   return const NoTransitionPage(
                     child: _AccessDeniedScreen(feature: 'Mapping'),
@@ -985,7 +653,6 @@ final GoRouter appRouter = GoRouter(
             ),
           ],
         ),
-        // Branch 12: My Request (staff and managers)
         StatefulShellBranch(
           routes: [
             GoRoute(
@@ -1000,7 +667,6 @@ final GoRouter appRouter = GoRouter(
   ],
 );
 
-// ─── Access Denied Screen (for Area Manager route protection) ─────────────────
 class _AccessDeniedScreen extends StatelessWidget {
   final String feature;
   const _AccessDeniedScreen({required this.feature});
