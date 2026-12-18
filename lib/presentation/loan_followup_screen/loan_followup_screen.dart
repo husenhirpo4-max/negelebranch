@@ -794,9 +794,6 @@ class LoanFollowupRecord {
   }
 }
 
-/// Optional live sync adapter so an RO's status amendment immediately broadcasts
-/// to the respective branch's manager (for example over WebSocket, Supabase Realtime,
-/// or a shared branch state bus) while filtering strictly to [branchKey].
 class BranchFollowupSyncBridge {
   final Stream> Function(String branchKey)?
       subscribeBranchUpdates;
