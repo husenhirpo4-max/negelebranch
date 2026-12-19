@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 class AppTheme {
+  AppTheme._();
+
   // ── Primary: Deep Blue ───────────────────────────────────────────────────
   static const Color primary = Color(0xFF26399A); // Deep Blue / Navy
   static const Color primaryLight = Color(0xFF3A4FB8); // Lighter blue
@@ -24,7 +26,8 @@ class AppTheme {
   ); // Very light orange tint
 
   // ── Legacy aliases (kept for backward compat) ───────────────────────────
-  static const Color secondary = accentDark;
+  static const Color secondary = accent;
+  static const Color secondaryDark = accentDark;
   static const Color secondaryContainer = accentContainer;
 
   // Semantic colors
@@ -235,6 +238,19 @@ class AppTheme {
         ),
       ),
     ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        backgroundColor: primary,
+        foregroundColor: Colors.white,
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        textStyle: GoogleFonts.notoSerif(
+          fontSize: 15,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.2,
+        ),
+      ),
+    ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         foregroundColor: primary,
@@ -340,4 +356,30 @@ class AppTheme {
       ),
     ),
   );
+}
+
+/// Wraps any page or section so users can pinch-to-zoom and pan smoothly.
+class ZoomablePageWrapper extends StatelessWidget {
+  final Widget child;
+  final double minScale;
+  final double maxScale;
+
+  const ZoomablePageWrapper({
+    super.key,
+    required this.child,
+    this.minScale = 1.0,
+    this.maxScale = 3.0,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InteractiveViewer(
+      minScale: minScale,
+      maxScale: maxScale,
+      panEnabled: true,
+      scaleEnabled: true,
+      boundaryMargin: const EdgeInsets.all(24),
+      child: child,
+    );
+  }
 }
