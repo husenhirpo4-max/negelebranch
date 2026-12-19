@@ -256,9 +256,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final branchFilter = _resolveActiveBranchFilter();
 
       // 1. Fetch staff / profiles rows
-      final rawStaff = List>.from(
-        await client.from('profiles').select(),
-      );
+      final rawStaff = (await client.from('profiles').select() as List)
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
 
       final filteredStaff = rawStaff.where((row) {
         if (row.containsKey('is_active') && row['is_active'] == false) {
@@ -315,9 +315,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
 
       // 2. Fetch daily reports for dateKey (YYYY-MM-DD)
-      final rawReports = List>.from(
-        await client.from('daily_activity_reports').select(),
-      );
+      final rawReports =
+          (await client.from('daily_activity_reports').select() as List)
+              .map((e) => Map<String, dynamic>.from(e as Map))
+              .toList();
 
       final submittedKeys = <String>{};
       final submittedNamesSet = <String>{};
