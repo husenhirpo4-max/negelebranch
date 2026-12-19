@@ -34,17 +34,17 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _isLoading = false;
-  Map<String, dynamic> _todayKpi = {};
+  var _todayKpi = {};
   bool _hasSubmittedToday = false;
   int _pendingCount = 0;
   RealtimeChannel? _realtimeChannel;
   bool _alertShown = false;
-  Map<String, dynamic>? _latestLetter;
+  Map? _latestLetter;
   // Guard against concurrent duplicate _loadData calls triggered by realtime events
   bool _loadDataInProgress = false;
 
   // ── Employee menu permissions (for staff users) ───────────────────────────
-  List> _grantedMenuPerms = [];
+  final List _grantedMenuPerms = [];
 
   StaffUser? get _user => SupabaseService.instance.currentUser;
   bool get _isManager => _user?.isManager ?? false;
@@ -185,7 +185,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         if (mounted) {
           setState(() {
             _hasSubmittedToday = submitted;
-            _latestLetter = letter;
+            _latestLetter = letter is Map ? letter : null;
           });
         }
         await _loadMenuPermissions();
@@ -212,10 +212,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           .timeout(const Duration(seconds: 10), onTimeout: () => []);
       if (mounted) {
         setState(() {
-          _grantedMenuPerms = perms
-              .where((p) => p['is_active'] == true)
-              .map((p) => Map<String, dynamic>.from(p as Map))
-              .toList();
+          _grantedMenuPerms.clear();
+          if (perms is Iterable) {
+            for (final p in perms) {
+              if (p is Map && p['is_active'] == true) {
+                _grantedMenuPerms.add(p);
+              }
+            }
+          }
         });
       }
     } catch (_) {}
@@ -223,9 +227,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   /// Check if the current staff user has been granted a specific menu permission.
   bool _hasGrantedMenu(String menuKey) {
-    return _grantedMenuPerms.any(
-      (p) => p['menu_key'] == menuKey && p['is_active'] == true,
-    );
+    for (final p in _grantedMenuPerms) {
+      if (p is Map && p['menu_key'] == menuKey && p['is_active'] == true) {
+        return true;
+      }
+    }
+    return false;
   }
 
   void _handleLogout() {
@@ -1502,11 +1509,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
-  void _viewLatestLetter(Map<String, dynamic> letter) async {
+  void _viewLatestLetter(Map letter) async {
     final letterId = letter['id']?.toString() ?? '';
     if (!(letter['is_read'] as bool? ?? false) && letterId.isNotEmpty) {
       await SupabaseService.instance.markLetterRead(letterId);
-      if (mounted) {
+      if (mounted && _latestLetter != null) {
         setState(() {
           _latestLetter = {..._latestLetter!, 'is_read': true};
         });
