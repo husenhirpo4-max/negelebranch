@@ -148,8 +148,9 @@ class DailySubmissionPills extends StatelessWidget {
                           separatorBuilder: (_, __) => const Divider(height: 1),
                           itemBuilder: (_, index) {
                             final person = staffList[index];
-                            final name = (person['full_name'] ?? 'Unknown Staff')
-                                .toString();
+                            final name =
+                                (person['full_name'] ?? 'Unknown Staff')
+                                    .toString();
                             final details = [
                               if (person['team'] != null &&
                                   person['team'].toString().trim().isNotEmpty)
