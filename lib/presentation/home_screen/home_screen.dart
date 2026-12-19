@@ -37,6 +37,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   var _todayKpi = {};
   bool _hasSubmittedToday = false;
   int _pendingCount = 0;
+  List<String> _submittedStaffNames = [];
+  List<String> _notSubmittedStaffNames = [];
+  int? _explicitSubmittedCount;
+  int? _explicitNotSubmittedCount;
   RealtimeChannel? _realtimeChannel;
   bool _alertShown = false;
   Map? _latestLetter;
@@ -65,6 +69,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final roleText = (_user?.role ?? '').toLowerCase();
     return _isBusked || roleText.contains('relationship') || roleText == 'ro';
   }
+
+  int get _submittedCount =>
+      _explicitSubmittedCount ?? _submittedStaffNames.length;
+
+  int get _notSubmittedCount =>
+      _explicitNotSubmittedCount ?? _notSubmittedStaffNames.length;
 
   String get _appBarTitle {
     if (_isAreaManager) {
@@ -151,6 +161,281 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
+  void _extractSubmissionListsFromKpi(Map kpi) {
+    final submitted = <String>[];
+    final notSubmitted = <String>[];
+
+    List<String> parseNames(dynamic raw) {
+      if (raw is! Iterable) return const [];
+      final out = <String>[];
+      for (final item in raw) {
+        if (item is String && item.trim().isNotEmpty) {
+          out.add(item.trim());
+        } else if (item is Map) {
+          final name =
+              (item['full_name'] ??
+                      item['name'] ??
+                      item['staff_name'] ??
+                      item['username'] ??
+                      '')
+                  .toString()
+                  .trim();
+          if (name.isNotEmpty) out.add(name);
+        }
+      }
+      return out;
+    }
+
+    for (final key in [
+      'submitted_staff',
+      'submitted_employees',
+      'submitted_names',
+      'submitted_list',
+    ]) {
+      final parsed = parseNames(kpi[key]);
+      if (parsed.isNotEmpty) {
+        submitted.addAll(parsed);
+        break;
+      }
+    }
+
+    for (final key in [
+      'not_submitted_staff',
+      'not_submitted_employees',
+      'not_submitted_names',
+      'pending_staff',
+      'not_submitted_list',
+    ]) {
+      final parsed = parseNames(kpi[key]);
+      if (parsed.isNotEmpty) {
+        notSubmitted.addAll(parsed);
+        break;
+      }
+    }
+
+    int? parseCount(dynamic val) {
+      if (val is int) return val;
+      if (val is num) return val.toInt();
+      if (val != null) return int.tryParse(val.toString());
+      return null;
+    }
+
+    final subCount = parseCount(
+      kpi['submitted_count'] ?? kpi['submitted'] ?? kpi['total_submitted'],
+    );
+    final notSubCount = parseCount(
+      kpi['not_submitted_count'] ??
+          kpi['not_submitted'] ??
+          kpi['total_not_submitted'],
+    );
+
+    _submittedStaffNames = submitted;
+    _notSubmittedStaffNames = notSubmitted;
+    _explicitSubmittedCount = subCount;
+    _explicitNotSubmittedCount = notSubCount;
+  }
+
+  void _showStaffSubmissionSheet({
+    required String title,
+    required List<String> names,
+    required Color accentColor,
+    required IconData icon,
+  }) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(icon, color: accentColor, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '$title (${names.length})',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.textPrimary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              const Divider(height: 1),
+              const SizedBox(height: 8),
+              if (names.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 16),
+                  child: Text(
+                    'No staff names available for this status.',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                )
+              else
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 320),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: names.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (_, index) => ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: CircleAvatar(
+                        radius: 14,
+                        backgroundColor: accentColor.withAlpha(24),
+                        child: Text(
+                          '${index + 1}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: accentColor,
+                          ),
+                        ),
+                      ),
+                      title: Text(
+                        names[index],
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSubmissionStatusBelowMore(ThemeData theme) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppTheme.primary.withAlpha(40)),
+        boxShadow: [
+          BoxShadow(
+            color: AppTheme.cardShadowColor,
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => _showStaffSubmissionSheet(
+                title: 'Submitted Activity Report',
+                names: _submittedStaffNames,
+                accentColor: Colors.green.shade700,
+                icon: Icons.check_circle_rounded,
+              ),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.green.withAlpha(18),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.green.withAlpha(70)),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.check_circle_rounded,
+                      size: 16,
+                      color: Colors.green.shade700,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        'Submitted: $_submittedCount',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: Colors.green.shade800,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => _showStaffSubmissionSheet(
+                title: 'Not Submitted Activity Report',
+                names: _notSubmittedStaffNames,
+                accentColor: AppTheme.accentDark,
+                icon: Icons.pending_actions_rounded,
+              ),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: AppTheme.accent.withAlpha(20),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppTheme.accent.withAlpha(90)),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(
+                      Icons.pending_actions_rounded,
+                      size: 16,
+                      color: AppTheme.accentDark,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        'Not Submitted: $_notSubmittedCount',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: AppTheme.accentDark,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _loadData() async {
     if (!mounted) return;
     if (_loadDataInProgress) return;
@@ -173,6 +458,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           setState(() {
             _todayKpi = kpi;
             _pendingCount = count;
+            if (kpi is Map) {
+              _extractSubmissionListsFromKpi(kpi);
+            }
           });
         }
       } else {
@@ -1236,6 +1524,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _buildMenuGrid(theme),
         const SizedBox(height: 12),
         _buildMoreMenuSection(theme),
+        const SizedBox(height: 12),
+        _buildSubmissionStatusBelowMore(theme),
         const SizedBox(height: 16),
         HomeRecentSubmissionsWidget(
           isManager: _isManager,
@@ -1632,10 +1922,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _buildMenuGrid(theme),
         const SizedBox(height: 12),
         _buildMoreMenuSection(theme),
-        const SizedBox(height: 16),
-        _buildDeveloperBadge(theme),
         const SizedBox(height: 12),
+        _buildSubmissionStatusBelowMore(theme),
+        const SizedBox(height: 16),
         _buildAwashLogoCard(),
+        const SizedBox(height: 12),
+        _buildDeveloperBadge(theme),
         const SizedBox(height: 8),
       ],
     );
@@ -1716,7 +2008,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               child: Image.asset(
                 'assets/images/F140F368-AFAF-4C39-9C76-96687AAEF8F6-1789243320441.jpg',
                 fit: BoxFit.cover,
-                semanticLabel: 'Developer Hussien H profile photo',
+                semanticLabel: 'Developer HHB profile photo',
               ),
             ),
           ),
@@ -1726,7 +2018,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Developed by Hussien.H',
+                  'Developed by HHB',
                   style: theme.textTheme.labelLarge?.copyWith(
                     color: Colors.white,
                     fontWeight: FontWeight.w700,
