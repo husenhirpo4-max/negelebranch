@@ -6,7 +6,7 @@ class ActivityRules {
   final String inputType; // whole_number | decimal | text | date
   final double? minValue;
   final double? maxValue;
-  final List<String> allowedValues;
+  final List allowedValues;
   final bool allowZero;
   final String duplicatePolicy; // allow | prevent
   final bool remarksRequired;
@@ -30,12 +30,27 @@ class ActivityRules {
 
   bool get isNumeric => inputType == 'whole_number' || inputType == 'decimal';
 
+  static bool _isBillerTarget(String activityName) {
+    final normalized = activityName.trim().toLowerCase();
+    return normalized == 'biller activation' ||
+        normalized == 'biller recruitment';
+  }
+
   factory ActivityRules.fromJson(dynamic json) {
     if (json is! Map) return const ActivityRules();
+
     double? num0(dynamic v) {
       if (v == null) return null;
       if (v is num) return v.toDouble();
       return double.tryParse(v.toString());
+    }
+
+    final rawAllowed = json['allowed_values'];
+    final parsedAllowed = [];
+    if (rawAllowed is Iterable) {
+      for (final item in rawAllowed) {
+        if (item != null) parsedAllowed.add(item.toString());
+      }
     }
 
     return ActivityRules(
@@ -43,9 +58,7 @@ class ActivityRules {
       inputType: (json['input_type'] ?? 'whole_number').toString(),
       minValue: num0(json['min_value']),
       maxValue: num0(json['max_value']),
-      allowedValues: (json['allowed_values'] is List)
-          ? (json['allowed_values'] as List).map((e) => e.toString()).toList()
-          : const [],
+      allowedValues: parsedAllowed,
       allowZero: json['allow_zero'] != false,
       duplicatePolicy: (json['duplicate_policy'] ?? 'allow').toString(),
       remarksRequired: json['remarks_required'] == true,
@@ -80,6 +93,10 @@ class ActivityRules {
     if (text.isEmpty) {
       return required ? (custom ?? '"$name" is required') : null;
     }
+
+    final effectiveMax =
+        maxValue ?? (_isBillerTarget(name) ? 10.0 : null);
+
     double? val;
     if (isNumeric) {
       val = double.tryParse(text);
@@ -91,15 +108,17 @@ class ActivityRules {
       if (minValue != null && val < minValue!) {
         return custom ?? '"$name" must be at least ${_fmt(minValue!)}';
       }
-      if (maxValue != null && val > maxValue!) {
-        return custom ?? '"$name" must be at most ${_fmt(maxValue!)}';
+      if (effectiveMax != null && val > effectiveMax) {
+        return custom ?? '"$name" must be at most ${_fmt(effectiveMax)}';
       }
     } else if (inputType == 'date' && DateTime.tryParse(text) == null) {
       return custom ?? '"$name" must be a valid date (YYYY-MM-DD)';
     }
+
     if (allowedValues.isNotEmpty && !allowedValues.contains(text)) {
       return custom ?? '"$name" must be one of: ${allowedValues.join(', ')}';
     }
+
     if (remarksRequired && remarks.trim().isEmpty) {
       final needs =
           remarksThreshold == null || (val != null && val >= remarksThreshold!);
@@ -109,6 +128,7 @@ class ActivityRules {
             : remarksMessage.trim();
       }
     }
+
     return null;
   }
 }
