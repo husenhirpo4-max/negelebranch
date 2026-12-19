@@ -244,8 +244,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       return sel.trim();
     }
     if (_isSuperAdmin && _isHussienh) {
-      // When viewing All Branches as Super Admin & Branch Manager, return null
-      // or change to _user?.branch if you want default home branch only.
       return null;
     }
     final branch = _user?.branch?.trim();
@@ -263,7 +261,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
 
       final filteredStaff = rawStaff.where((row) {
-        // Skip explicitly inactive accounts if an active flag exists
         if (row.containsKey('is_active') && row['is_active'] == false) {
           return false;
         }
@@ -285,7 +282,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         return true;
       }).toList();
 
-      // Map possible identifier keys (id, user_id, employee_id, username) -> staff row
       final identifierToDisplayName = <String, String>{};
       final allStaffDisplayNames = <String, String>{};
 
