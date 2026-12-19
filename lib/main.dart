@@ -158,11 +158,10 @@ class MyApp extends StatelessWidget {
           themeMode: ThemeMode.light,
           // 🚨 CRITICAL: NEVER REMOVE OR MODIFY
           builder: (context, child) {
+            final mq = MediaQuery.of(context);
             return MediaQuery(
-              data: MediaQuery.of(
-                context,
-              ).copyWith(textScaler: TextScaler.linear(1.0)),
-              child: child!,
+              data: mq.copyWith(textScaler: const TextScaler.linear(1.0)),
+              child: ClipRect(child: child ?? const SizedBox.shrink()),
             );
           },
           // 🚨 END CRITICAL SECTION
