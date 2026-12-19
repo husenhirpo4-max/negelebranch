@@ -235,6 +235,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _explicitNotSubmittedCount = notSubCount;
   }
 
+  Future<void> _loadBranchSubmissionLists(String dateKey) async {
+    // Hook for exact SupabaseService branch staff + today's submissions lookup
+    // once Team Report / SupabaseService methods are wired.
+  }
+
   void _showStaffSubmissionSheet({
     required String title,
     required List<String> names,
@@ -327,7 +332,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Widget _buildSubmissionStatusBelowMore(ThemeData theme) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(12),
@@ -354,7 +359,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               child: Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,
-                  vertical: 8,
+                  vertical: 7,
                 ),
                 decoration: BoxDecoration(
                   color: Colors.green.withAlpha(18),
@@ -399,7 +404,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               child: Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,
-                  vertical: 8,
+                  vertical: 7,
                 ),
                 decoration: BoxDecoration(
                   color: AppTheme.accent.withAlpha(20),
@@ -454,6 +459,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           const Duration(seconds: 10),
           onTimeout: () => 0,
         );
+        await _loadBranchSubmissionLists(dateKey);
         if (mounted) {
           setState(() {
             _todayKpi = kpi;
@@ -1372,7 +1378,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                   child: _isLoading
                       ? const Center(
                           child: Padding(
@@ -1818,14 +1824,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Container(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             gradient: const LinearGradient(
               colors: [AppTheme.primaryDark, AppTheme.primary],
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
             ),
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(14),
             border: Border.all(color: Colors.white.withAlpha(60), width: 1),
             boxShadow: [
               BoxShadow(
@@ -1838,11 +1844,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           child: Row(
             children: [
               Container(
-                width: 52,
-                height: 52,
+                width: 44,
+                height: 44,
                 decoration: BoxDecoration(
                   color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(10),
                   boxShadow: [
                     BoxShadow(
                       color: AppTheme.accent.withAlpha(80),
@@ -1858,18 +1864,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   semanticLabel: 'Awash Bank official logo',
                 ),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       _managerRoleLabel,
-                      style: theme.textTheme.titleMedium?.copyWith(
+                      style: theme.textTheme.titleSmall?.copyWith(
                         color: Colors.white,
                         fontWeight: FontWeight.w700,
                       ),
-                      maxLines: 2,
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                     Text(
@@ -1918,17 +1924,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ],
           ),
         ),
-        const SizedBox(height: 12),
-        _buildMenuGrid(theme),
-        const SizedBox(height: 12),
-        _buildMoreMenuSection(theme),
-        const SizedBox(height: 12),
-        _buildSubmissionStatusBelowMore(theme),
-        const SizedBox(height: 16),
-        _buildAwashLogoCard(),
-        const SizedBox(height: 12),
-        _buildDeveloperBadge(theme),
         const SizedBox(height: 8),
+        _buildMenuGrid(theme),
+        const SizedBox(height: 8),
+        _buildMoreMenuSection(theme),
+        const SizedBox(height: 8),
+        _buildSubmissionStatusBelowMore(theme),
+        const SizedBox(height: 8),
+        _buildAwashLogoCard(),
+        const SizedBox(height: 8),
+        _buildDeveloperBadge(theme),
       ],
     );
   }
@@ -1936,24 +1941,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Widget _buildAwashLogoCard() {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 24),
+      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 16),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(14),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withAlpha(25),
-            blurRadius: 14,
-            offset: const Offset(0, 4),
+            blurRadius: 12,
+            offset: const Offset(0, 3),
           ),
         ],
       ),
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 320),
+          constraints: const BoxConstraints(maxWidth: 140, maxHeight: 96),
           child: Image.asset(
             'assets/images/awash_logo-1784852610292.png',
-            width: double.infinity,
             fit: BoxFit.contain,
             filterQuality: FilterQuality.high,
             semanticLabel: 'Awash Bank official logo',
@@ -1966,7 +1970,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Widget _buildDeveloperBadge(ThemeData theme) {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 14),
       decoration: BoxDecoration(
         gradient: const LinearGradient(
           colors: [AppTheme.primaryDark, AppTheme.primary],
@@ -1987,10 +1991,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Container(
-            width: 44,
-            height: 44,
+            width: 38,
+            height: 38,
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(9),
               border: Border.all(
                 color: Colors.white.withAlpha(180),
                 width: 1.5,
@@ -2004,7 +2008,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ],
             ),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(8.5),
+              borderRadius: BorderRadius.circular(7.5),
               child: Image.asset(
                 'assets/images/F140F368-AFAF-4C39-9C76-96687AAEF8F6-1789243320441.jpg',
                 fit: BoxFit.cover,
@@ -2208,7 +2212,7 @@ class _QuickAccessDropdownState extends State<_QuickAccessDropdown>
         GestureDetector(
           onTap: _toggleExpanded,
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
               gradient: const LinearGradient(
                 colors: [AppTheme.primary, AppTheme.primaryLight],
@@ -2458,7 +2462,7 @@ class _MoreMenuDropdownState extends State<_MoreMenuDropdown>
         GestureDetector(
           onTap: _toggleExpanded,
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
               gradient: const LinearGradient(
                 colors: [Color(0xFF1A2E6B), AppTheme.primary],
