@@ -8,7 +8,7 @@ class _FieldValidator {
     String fieldKey,
     String value,
     String activityLabel,
-    List<String> existingValues,
+    List existingValues,
     int currentIndex,
   ) {
     if (value.isEmpty) return null; // optional unless activity count > 0
@@ -41,8 +41,8 @@ class _FieldValidator {
         }
         return null;
       case 'biller_id':
-        if (value.length != 6) {
-          return 'Biller ID must be exactly 6 digits';
+        if (value.length != 10) {
+          return 'Biller ID must be 10 digits';
         }
         return null;
       case 'agent_id':
@@ -93,13 +93,16 @@ class _ActivityWithDetails extends StatefulWidget {
   final String label;
   final IconData icon;
   final Color color;
-  final List<String> detailFields;
-  final Map<String, String> detailFieldLabels;
-  final ValueChanged<List<String>>? onDetailsChanged;
+  final List detailFields;
+  final Map detailFieldLabels;
+  final ValueChanged? onDetailsChanged;
   final bool allowNegative;
 
   /// Maximum number of digits allowed (null = no limit). Used for 7-char limit on normal employees.
   final int? maxDigits;
+
+  /// Optional maximum numeric value for this activity (e.g., 10 for Biller Recruitment/Activation).
+  final double? maxValue;
 
   const _ActivityWithDetails({
     required this.controller,
@@ -111,6 +114,7 @@ class _ActivityWithDetails extends StatefulWidget {
     this.onDetailsChanged,
     this.allowNegative = false,
     this.maxDigits,
+    this.maxValue,
   });
 
   @override
@@ -118,9 +122,9 @@ class _ActivityWithDetails extends StatefulWidget {
 }
 
 class _ActivityWithDetailsState extends State<_ActivityWithDetails> {
-  final List<Map<String, TextEditingController>> _details = [];
+  final List _details = [];
   // Track validation errors per row per field
-  final List<Map<String, String?>> _errors = [];
+  final List _errors = [];
 
   @override
   void initState() {
@@ -128,30 +132,35 @@ class _ActivityWithDetailsState extends State<_ActivityWithDetails> {
     widget.controller.addListener(_onValueChanged);
   }
 
-  List<String> _getAllValues(String fieldKey) {
-    return _details.map((row) => row[fieldKey]?.text.trim() ?? '').toList();
+  List _getAllValues(String fieldKey) {
+    return _details.map((row) {
+      final ctrl = (row as Map)[fieldKey] as TextEditingController?;
+      return ctrl?.text.trim() ?? '';
+    }).toList();
   }
 
   void _validateRow(int index) {
     if (index >= _details.length) return;
-    final row = _details[index];
-    final rowErrors = <String, String?>{};
+    final row = _details[index] as Map;
+    final rowErrors = {};
     final activityCount = double.tryParse(widget.controller.text.trim()) ?? 0;
 
     for (final field in widget.detailFields) {
-      final value = row[field]?.text.trim() ?? '';
-      final allValues = _getAllValues(field);
+      final key = field.toString();
+      final ctrl = row[key] as TextEditingController?;
+      final value = ctrl?.text.trim() ?? '';
+      final allValues = _getAllValues(key);
 
       // Required check when activity count > 0 (positive only)
       if (activityCount > 0 && value.isEmpty) {
-        rowErrors[field] = _FieldValidator.validateRequired(
-          field,
+        rowErrors[key] = _FieldValidator.validateRequired(
+          key,
           value,
           widget.label,
         );
       } else {
-        rowErrors[field] = _FieldValidator.validate(
-          field,
+        rowErrors[key] = _FieldValidator.validate(
+          key,
           value,
           widget.label,
           allValues,
@@ -169,11 +178,14 @@ class _ActivityWithDetailsState extends State<_ActivityWithDetails> {
 
   void _notifyDetailsChanged() {
     if (widget.onDetailsChanged != null && widget.detailFields.isNotEmpty) {
-      final primaryField = widget.detailFields.first;
-      final values = _details
-          .map((row) => row[primaryField]?.text.trim() ?? '')
-          .where((s) => s.isNotEmpty)
-          .toList();
+      final primaryField = widget.detailFields.first.toString();
+      final values = <String>[];
+      for (final item in _details) {
+        final row = item as Map;
+        final ctrl = row[primaryField] as TextEditingController?;
+        final txt = ctrl?.text.trim() ?? '';
+        if (txt.isNotEmpty) values.add(txt);
+      }
       widget.onDetailsChanged!(values);
     }
   }
@@ -188,9 +200,10 @@ class _ActivityWithDetailsState extends State<_ActivityWithDetails> {
       });
     } else if (v <= 0 && _details.isNotEmpty) {
       setState(() {
-        for (final row in _details) {
-          for (var c in row.values) {
-            c.dispose();
+        for (final item in _details) {
+          final row = item as Map;
+          for (final c in row.values) {
+            if (c is TextEditingController) c.dispose();
           }
         }
         _details.clear();
@@ -202,12 +215,13 @@ class _ActivityWithDetailsState extends State<_ActivityWithDetails> {
     }
   }
 
-  Map<String, TextEditingController> _newRow() {
-    final row = <String, TextEditingController>{};
+  Map _newRow() {
+    final row = {};
     for (final f in widget.detailFields) {
+      final key = f.toString();
       final ctrl = TextEditingController();
       ctrl.addListener(_notifyDetailsChanged);
-      row[f] = ctrl;
+      row[key] = ctrl;
     }
     return row;
   }
@@ -221,9 +235,9 @@ class _ActivityWithDetailsState extends State<_ActivityWithDetails> {
 
   void _removeRow(int index) {
     setState(() {
-      final row = _details.removeAt(index);
-      for (var c in row.values) {
-        c.dispose();
+      final row = _details.removeAt(index) as Map;
+      for (final c in row.values) {
+        if (c is TextEditingController) c.dispose();
       }
       if (index < _errors.length) _errors.removeAt(index);
     });
@@ -233,9 +247,10 @@ class _ActivityWithDetailsState extends State<_ActivityWithDetails> {
   @override
   void dispose() {
     widget.controller.removeListener(_onValueChanged);
-    for (final row in _details) {
-      for (var c in row.values) {
-        c.dispose();
+    for (final item in _details) {
+      final row = item as Map;
+      for (final c in row.values) {
+        if (c is TextEditingController) c.dispose();
       }
     }
     super.dispose();
@@ -278,6 +293,17 @@ class _ActivityWithDetailsState extends State<_ActivityWithDetails> {
             final numPart = v.startsWith('-') ? v.substring(1) : v;
             if (numPart.length > 1 && numPart.startsWith('0')) {
               return 'No leading zeros allowed';
+            }
+            // Specific max value check (e.g., max 10 for Biller Recruitment & Activation)
+            final parsed = double.tryParse(v.trim());
+            if (widget.maxValue != null &&
+                parsed != null &&
+                parsed > widget.maxValue!) {
+              final maxLabel = widget.maxValue!.truncateToDouble() ==
+                      widget.maxValue!
+                  ? widget.maxValue!.toInt().toString()
+                  : widget.maxValue.toString();
+              return 'Maximum value is $maxLabel';
             }
             // 3-digit limit for normal employees (non-exception users): 0–999
             if (widget.maxDigits != null &&
@@ -349,7 +375,7 @@ class _ActivityWithDetailsState extends State<_ActivityWithDetails> {
                 const SizedBox(height: 6),
                 ..._details.asMap().entries.map((e) {
                   final idx = e.key;
-                  final row = e.value;
+                  final row = e.value as Map;
                   return _buildDetailRow(theme, idx, row);
                 }),
               ],
@@ -363,11 +389,9 @@ class _ActivityWithDetailsState extends State<_ActivityWithDetails> {
   Widget _buildDetailRow(
     ThemeData theme,
     int index,
-    Map<String, TextEditingController> row,
+    Map row,
   ) {
-    final rowErrors = index < _errors.length
-        ? _errors[index]
-        : <String, String?>{};
+    final rowErrors = index < _errors.length ? (_errors[index] as Map) : {};
 
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
@@ -435,19 +459,23 @@ class _ActivityWithDetailsState extends State<_ActivityWithDetails> {
           ),
           const SizedBox(height: 6),
           ...widget.detailFields.map((field) {
-            final errorText = rowErrors[field];
+            final key = field.toString();
+            final errorText = rowErrors[key]?.toString();
+            final fieldLabel =
+                widget.detailFieldLabels[key]?.toString() ?? key;
+            final ctrl = row[key] as TextEditingController?;
             return Padding(
               padding: const EdgeInsets.only(bottom: 6),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   TextFormField(
-                    controller: row[field],
+                    controller: ctrl,
                     keyboardType: TextInputType.number,
                     inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     decoration: InputDecoration(
-                      labelText: widget.detailFieldLabels[field] ?? field,
-                      hintText: widget.detailFieldLabels[field] ?? field,
+                      labelText: fieldLabel,
+                      hintText: fieldLabel,
                       isDense: true,
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 10,
@@ -489,14 +517,14 @@ class _ActivityWithDetailsState extends State<_ActivityWithDetails> {
                           double.tryParse(widget.controller.text.trim()) ?? 0;
                       if (activityCount > 0 && value.isEmpty) {
                         return _FieldValidator.validateRequired(
-                          field,
+                          key,
                           value,
                           widget.label,
                         );
                       }
-                      final allValues = _getAllValues(field);
+                      final allValues = _getAllValues(key);
                       return _FieldValidator.validate(
-                        field,
+                        key,
                         value,
                         widget.label,
                         allValues,
@@ -531,16 +559,16 @@ class DigitalActivationsSectionWidget extends StatelessWidget {
   final int? maxDigits;
 
   // Callbacks to expose detail values to parent
-  final ValueChanged<List<String>>? onABirrRecruitmentDetailsChanged;
-  final ValueChanged<List<String>>? onABirrActivationDetailsChanged;
-  final ValueChanged<List<String>>? onCardRecruitmentDetailsChanged;
-  final ValueChanged<List<String>>? onCardActivationDetailsChanged;
-  final ValueChanged<List<String>>? onBillerActivationDetailsChanged;
-  final ValueChanged<List<String>>? onBillerRecruitmentDetailsChanged;
-  final ValueChanged<List<String>>? onAgentActivationDetailsChanged;
+  final ValueChanged? onABirrRecruitmentDetailsChanged;
+  final ValueChanged? onABirrActivationDetailsChanged;
+  final ValueChanged? onCardRecruitmentDetailsChanged;
+  final ValueChanged? onCardActivationDetailsChanged;
+  final ValueChanged? onBillerActivationDetailsChanged;
+  final ValueChanged? onBillerRecruitmentDetailsChanged;
+  final ValueChanged? onAgentActivationDetailsChanged;
 
   /// Built-in field keys hidden by hussienh (inactive / not on employee forms)
-  final Set<String> hiddenFields;
+  final Set hiddenFields;
 
   const DigitalActivationsSectionWidget({
     super.key,
@@ -691,7 +719,7 @@ class DigitalActivationsSectionWidget extends StatelessWidget {
                   ),
                   const SizedBox(height: 12),
                 ],
-                // Biller Recruitment — Biller ID (6 digits)
+                // Biller Recruitment — Biller ID (10 digits), max count 10
                 if (!hiddenFields.contains('biller_recruitment')) ...[
                   _ActivityWithDetails(
                     controller: billerRecruitmentCtrl,
@@ -703,10 +731,11 @@ class DigitalActivationsSectionWidget extends StatelessWidget {
                     onDetailsChanged: onBillerRecruitmentDetailsChanged,
                     allowNegative: allowNegative,
                     maxDigits: maxDigits,
+                    maxValue: 10,
                   ),
                   const SizedBox(height: 12),
                 ],
-                // Biller Activation — Biller ID (6 digits)
+                // Biller Activation — Biller ID (10 digits), max count 10
                 if (!hiddenFields.contains('biller_activation')) ...[
                   _ActivityWithDetails(
                     controller: billerActivationCtrl,
@@ -718,6 +747,7 @@ class DigitalActivationsSectionWidget extends StatelessWidget {
                     onDetailsChanged: onBillerActivationDetailsChanged,
                     allowNegative: allowNegative,
                     maxDigits: maxDigits,
+                    maxValue: 10,
                   ),
                   const SizedBox(height: 12),
                 ],
