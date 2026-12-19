@@ -229,15 +229,212 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           kpi['total_not_submitted'],
     );
 
-    _submittedStaffNames = submitted;
-    _notSubmittedStaffNames = notSubmitted;
-    _explicitSubmittedCount = subCount;
-    _explicitNotSubmittedCount = notSubCount;
+    if (submitted.isNotEmpty) _submittedStaffNames = submitted;
+    if (notSubmitted.isNotEmpty) _notSubmittedStaffNames = notSubmitted;
+    if (subCount != null) _explicitSubmittedCount = subCount;
+    if (notSubCount != null) _explicitNotSubmittedCount = notSubCount;
+  }
+
+  String? _resolveActiveBranchFilter() {
+    if (_isDirector || _isAreaManager) {
+      final sel = SupabaseService.instance.directorSelectedBranch;
+      if (sel == null || sel.trim().isEmpty || sel == 'All Branches') {
+        return null;
+      }
+      return sel.trim();
+    }
+    if (_isSuperAdmin && _isHussienh) {
+      // When viewing All Branches as Super Admin & Branch Manager, return null
+      // or change to _user?.branch if you want default home branch only.
+      return null;
+    }
+    final branch = _user?.branch?.trim();
+    return (branch == null || branch.isEmpty) ? null : branch;
   }
 
   Future<void> _loadBranchSubmissionLists(String dateKey) async {
-    // Hook for exact SupabaseService branch staff + today's submissions lookup
-    // once Team Report / SupabaseService methods are wired.
+    try {
+      final client = SupabaseService.instance.client;
+      final branchFilter = _resolveActiveBranchFilter();
+
+      // 1. Fetch staff / profiles rows
+      final rawStaff = List>.from(
+        await client.from('profiles').select(),
+      );
+
+      final filteredStaff = rawStaff.where((row) {
+        // Skip explicitly inactive accounts if an active flag exists
+        if (row.containsKey('is_active') && row['is_active'] == false) {
+          return false;
+        }
+        if (row.containsKey('active') && row['active'] == false) {
+          return false;
+        }
+
+        if (branchFilter != null) {
+          final rowBranch =
+              (row['branch'] ?? row['branch_name'] ?? row['branch_id'] ?? '')
+                  .toString()
+                  .trim()
+                  .toLowerCase();
+          if (rowBranch.isNotEmpty &&
+              rowBranch != branchFilter.toLowerCase()) {
+            return false;
+          }
+        }
+        return true;
+      }).toList();
+
+      // Map possible identifier keys (id, user_id, employee_id, username) -> staff row
+      final identifierToDisplayName = <String, String>{};
+      final allStaffDisplayNames = <String, String>{};
+
+      for (final staff in filteredStaff) {
+        final displayName =
+            (staff['full_name'] ??
+                    staff['name'] ??
+                    staff['staff_name'] ??
+                    staff['username'] ??
+                    '')
+                .toString()
+                .trim();
+        if (displayName.isEmpty) continue;
+
+        final canonicalKey =
+            (staff['id'] ??
+                    staff['user_id'] ??
+                    staff['username'] ??
+                    displayName)
+                .toString()
+                .trim()
+                .toLowerCase();
+        allStaffDisplayNames[canonicalKey] = displayName;
+
+        for (final keyField in ['id', 'user_id', 'employee_id', 'username']) {
+          final val = staff[keyField]?.toString().trim().toLowerCase();
+          if (val != null && val.isNotEmpty) {
+            identifierToDisplayName[val] = displayName;
+          }
+        }
+      }
+
+      // 2. Fetch daily reports for dateKey (YYYY-MM-DD)
+      final rawReports = List>.from(
+        await client.from('daily_activity_reports').select(),
+      );
+
+      final submittedKeys = <String>{};
+      final submittedNamesSet = <String>{};
+
+      for (final report in rawReports) {
+        final rawDate =
+            (report['report_date'] ??
+                    report['date'] ??
+                    report['submitted_at'] ??
+                    report['created_at'] ??
+                    '')
+                .toString()
+                .trim();
+
+        String reportDay = rawDate;
+        if (rawDate.length >= 10) {
+          reportDay = rawDate.substring(0, 10);
+        }
+        if (reportDay != dateKey) continue;
+
+        if (branchFilter != null) {
+          final repBranch =
+              (report['branch'] ??
+                      report['branch_name'] ??
+                      report['branch_id'] ??
+                      '')
+                  .toString()
+                  .trim()
+                  .toLowerCase();
+          if (repBranch.isNotEmpty && repBranch != branchFilter.toLowerCase()) {
+            continue;
+          }
+        }
+
+        for (final idField in [
+          'staff_id',
+          'user_id',
+          'employee_id',
+          'username',
+          'submitted_by',
+        ]) {
+          final idVal = report[idField]?.toString().trim().toLowerCase();
+          if (idVal != null && idVal.isNotEmpty) {
+            submittedKeys.add(idVal);
+            final matchedName = identifierToDisplayName[idVal];
+            if (matchedName != null && matchedName.isNotEmpty) {
+              submittedNamesSet.add(matchedName);
+            }
+          }
+        }
+
+        final directName =
+            (report['full_name'] ??
+                    report['staff_name'] ??
+                    report['employee_name'] ??
+                    report['name'] ??
+                    '')
+                .toString()
+                .trim();
+        if (directName.isNotEmpty) {
+          submittedNamesSet.add(directName);
+        }
+      }
+
+      final submittedList = <String>[];
+      final notSubmittedList = <String>[];
+
+      for (final entry in allStaffDisplayNames.entries) {
+        final canonicalKey = entry.key;
+        final displayName = entry.value;
+
+        final isSubmitted =
+            submittedNamesSet.contains(displayName) ||
+            submittedKeys.contains(canonicalKey) ||
+            filteredStaff.any((s) {
+              if (((s['full_name'] ??
+                          s['name'] ??
+                          s['staff_name'] ??
+                          s['username'] ??
+                          '')
+                      .toString()
+                      .trim()) !=
+                  displayName) {
+                return false;
+              }
+              return ['id', 'user_id', 'employee_id', 'username'].any((k) {
+                final v = s[k]?.toString().trim().toLowerCase();
+                return v != null && v.isNotEmpty && submittedKeys.contains(v);
+              });
+            });
+
+        if (isSubmitted) {
+          submittedList.add(displayName);
+        } else {
+          notSubmittedList.add(displayName);
+        }
+      }
+
+      submittedList.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+      notSubmittedList.sort(
+        (a, b) => a.toLowerCase().compareTo(b.toLowerCase()),
+      );
+
+      if (!mounted) return;
+      setState(() {
+        _submittedStaffNames = submittedList;
+        _notSubmittedStaffNames = notSubmittedList;
+        _explicitSubmittedCount = null;
+        _explicitNotSubmittedCount = null;
+      });
+    } catch (_) {
+      // Keep existing values if query fails
+    }
   }
 
   void _showStaffSubmissionSheet({
@@ -459,7 +656,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           const Duration(seconds: 10),
           onTimeout: () => 0,
         );
-        await _loadBranchSubmissionLists(dateKey);
         if (mounted) {
           setState(() {
             _todayKpi = kpi;
@@ -469,6 +665,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             }
           });
         }
+        await _loadBranchSubmissionLists(dateKey);
       } else {
         final submitted = await SupabaseService.instance
             .hasSubmittedToday(_user?.username ?? '')
