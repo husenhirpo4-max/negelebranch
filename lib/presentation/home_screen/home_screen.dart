@@ -41,6 +41,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   List<String> _notSubmittedStaffNames = [];
   int? _explicitSubmittedCount;
   int? _explicitNotSubmittedCount;
+  String _submissionDebugNote = '';
   RealtimeChannel? _realtimeChannel;
   bool _alertShown = false;
   Map? _latestLetter;
@@ -250,15 +251,32 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return (branch == null || branch.isEmpty) ? null : branch;
   }
 
+  Future<List>> _tryQueryTable(
+    SupabaseClient client,
+    List<String> candidates,
+  ) async {
+    Object? lastError;
+    for (final table in candidates) {
+      try {
+        final raw = await client.from(table).select() as List;
+        return raw.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    throw Exception('Table query failed ($candidates): $lastError');
+  }
+
   Future<void> _loadBranchSubmissionLists(String dateKey) async {
     try {
       final client = SupabaseService.instance.client;
       final branchFilter = _resolveActiveBranchFilter();
 
-      // 1. Fetch staff / profiles rows
-      final rawStaff = (await client.from('profiles').select() as List)
-          .map((e) => Map<String, dynamic>.from(e as Map))
-          .toList();
+      final rawStaff = await _tryQueryTable(client, [
+        'profiles',
+        'staff',
+        'users',
+      ]);
 
       final filteredStaff = rawStaff.where((row) {
         if (row.containsKey('is_active') && row['is_active'] == false) {
@@ -267,7 +285,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         if (row.containsKey('active') && row['active'] == false) {
           return false;
         }
-
         if (branchFilter != null) {
           final rowBranch =
               (row['branch'] ?? row['branch_name'] ?? row['branch_id'] ?? '')
@@ -275,7 +292,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   .trim()
                   .toLowerCase();
           if (rowBranch.isNotEmpty &&
-              rowBranch != branchFilter.toLowerCase()) {
+              !rowBranch.contains(branchFilter.toLowerCase()) &&
+              !branchFilter.toLowerCase().contains(rowBranch)) {
             return false;
           }
         }
@@ -314,11 +332,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         }
       }
 
-      // 2. Fetch daily reports for dateKey (YYYY-MM-DD)
-      final rawReports =
-          (await client.from('daily_activity_reports').select() as List)
-              .map((e) => Map<String, dynamic>.from(e as Map))
-              .toList();
+      final rawReports = await _tryQueryTable(client, [
+        'daily_activity_reports',
+        'daily_reports',
+        'reports',
+      ]);
 
       final submittedKeys = <String>{};
       final submittedNamesSet = <String>{};
@@ -333,24 +351,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 .toString()
                 .trim();
 
-        String reportDay = rawDate;
-        if (rawDate.length >= 10) {
-          reportDay = rawDate.substring(0, 10);
-        }
+        final reportDay =
+            rawDate.length >= 10 ? rawDate.substring(0, 10) : rawDate;
         if (reportDay != dateKey) continue;
 
-        if (branchFilter != null) {
-          final repBranch =
-              (report['branch'] ??
-                      report['branch_name'] ??
-                      report['branch_id'] ??
-                      '')
-                  .toString()
-                  .trim()
-                  .toLowerCase();
-          if (repBranch.isNotEmpty && repBranch != branchFilter.toLowerCase()) {
-            continue;
-          }
+        final repBranch =
+            (report['branch'] ??
+                    report['branch_name'] ??
+                    report['branch_id'] ??
+                    '')
+                .toString()
+                .trim()
+                .toLowerCase();
+        if (branchFilter != null &&
+            repBranch.isNotEmpty &&
+            !repBranch.contains(branchFilter.toLowerCase()) &&
+            !branchFilter.toLowerCase().contains(repBranch)) {
+          continue;
         }
 
         for (final idField in [
@@ -428,9 +445,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _notSubmittedStaffNames = notSubmittedList;
         _explicitSubmittedCount = null;
         _explicitNotSubmittedCount = null;
+        _submissionDebugNote =
+            'Date: $dateKey · Staff rows: ${filteredStaff.length} · Reports matching date: ${submittedNamesSet.length + submittedKeys.length}';
       });
-    } catch (_) {
-      // Keep existing values if query fails
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _submissionDebugNote = e.toString();
+      });
     }
   }
 
@@ -473,14 +495,29 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               const Divider(height: 1),
               const SizedBox(height: 8),
               if (names.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 16),
-                  child: Text(
-                    'No staff names available for this status.',
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: AppTheme.textSecondary,
-                    ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'No staff names available for this status.',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                      if (_submissionDebugNote.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          _submissionDebugNote,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: AppTheme.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 )
               else
