@@ -1,6 +1,6 @@
 import 'dart:typed_data';
-import 'package:web/web.dart' as web;
 import 'dart:js_interop';
+import 'package:web/web.dart' as web;
 
 Future<void> saveOrShareFile({
   required Uint8List bytes,
@@ -8,15 +8,20 @@ Future<void> saveOrShareFile({
   required String mimeType,
   required String shareText,
 }) async {
-  final jsBytes = bytes.toJS;
-  // BlobPropertyBag is a JS interop extension type — named Dart params are NOT
-  // supported on its constructor. Construct with no args, then set 'type' via
-  // the JS property accessor to correctly set the MIME type on the Blob.
-  final blob = web.Blob([jsBytes].toJS, web.BlobPropertyBag(type: mimeType));
+  final options = web.BlobPropertyBag()..type = mimeType;
+  final blob = web.Blob([bytes.toJS].toJS, options);
   final url = web.URL.createObjectURL(blob);
-  final anchor = web.document.createElement('a') as web.HTMLAnchorElement;
-  anchor.href = url;
-  anchor.download = fileName;
+
+  final anchor = web.document.createElement('a') as web.HTMLAnchorElement
+    ..href = url
+    ..download = fileName
+    ..style.display = 'none';
+
+  web.document.body?.appendChild(anchor);
   anchor.click();
-  web.URL.revokeObjectURL(url);
+  anchor.remove();
+
+  Future.delayed(const Duration(seconds: 1), () {
+    web.URL.revokeObjectURL(url);
+  });
 }
