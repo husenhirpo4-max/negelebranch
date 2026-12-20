@@ -14,13 +14,13 @@ import './widgets/custom_error_widget.dart';
 import './widgets/update_dialog_widget.dart';
 import 'core/app_export.dart';
 
+typedef JsonMap = Map<String, dynamic>;
+
 void main() {
-  // Wrap entire startup in a zone to catch all uncaught exceptions
   runZonedGuarded(
     () async {
       WidgetsFlutterBinding.ensureInitialized();
 
-      // 🚨 CRITICAL: Custom error handling - set FIRST before any async work
       ErrorWidget.builder = (FlutterErrorDetails details) {
         debugPrint('Flutter error caught: ${details.exception}');
         debugPrint('Stack trace: ${details.stack}');
@@ -31,18 +31,9 @@ void main() {
         usePathUrlStrategy();
       }
 
-      // Read the actual installed app version from the platform via
-      // package_info_plus. This is the single source of truth for the
-      // update-check logic downstream — no more env.json/pubspec drift.
       await AppVersionService.initialize();
-
-      // Initialize Supabase safely — never crash if it fails
       await _initializeSupabaseWithRetry();
 
-      // Restore a persisted "Remember Me" session, if any, so the router
-      // can send the user straight to the home screen instead of the
-      // login screen on the very first frame. Safe if Supabase failed to
-      // initialize — the call will simply return false.
       await SupabaseService.instance.restoreSession().timeout(
         const Duration(seconds: 8),
         onTimeout: () {
@@ -62,17 +53,13 @@ void main() {
       }
 
       GoRouter.optionURLReflectsImperativeAPIs = true;
-
-      // Initialize notification service for real device notifications
       await NotificationService.instance.initialize();
 
       runApp(const MyApp());
     },
     (error, stack) {
-      // Catch any uncaught async errors — prevents "App has stopped" crash
       debugPrint('Uncaught error in main zone: $error');
       debugPrint('Stack: $stack');
-      // Attempt to show the app even after a zone error
       try {
         runApp(
           MaterialApp(
@@ -110,9 +97,7 @@ void main() {
             ),
           ),
         );
-      } catch (_) {
-        // Last resort — nothing more we can do
-      }
+      } catch (_) {}
     },
   );
 }
@@ -157,7 +142,6 @@ class MyApp extends StatelessWidget {
           title: 'Daily Activity',
           theme: AppTheme.lightTheme,
           themeMode: ThemeMode.light,
-          // 🚨 CRITICAL: NEVER REMOVE OR MODIFY
           builder: (context, child) {
             final mq = MediaQuery.of(context);
             return MediaQuery(
@@ -165,7 +149,6 @@ class MyApp extends StatelessWidget {
               child: ClipRect(child: child ?? const SizedBox.shrink()),
             );
           },
-          // 🚨 END CRITICAL SECTION
           debugShowCheckedModeBanner: false,
           routerConfig: appRouter,
         );
@@ -174,8 +157,6 @@ class MyApp extends StatelessWidget {
   }
 }
 
-/// Service for calculating individual staff targets from uploaded branch plans
-/// and position cascade rules.
 class PlanService {
   PlanService({SupabaseClient? client})
       : _client = client ?? Supabase.instance.client;
@@ -189,7 +170,7 @@ class PlanService {
         .eq('branch_name', branchName)
         .eq('is_active', true);
 
-    final list = List>.from(response as List);
+    final list = List<JsonMap>.from(response as List);
     final csoList = list.where((row) {
       final pos = (row['position'] ?? row['role'] ?? '').toString();
       return _isCsoPosition(pos);
@@ -286,14 +267,14 @@ class PlanService {
     return isAccountIndicator(indicatorName) ? value / 100.0 : value;
   }
 
-  Future> buildIndividualPlanFromUploadedDocs({
-    required Map<String, dynamic> empData,
+  Future<JsonMap> buildIndividualPlanFromUploadedDocs({
+    required JsonMap empData,
     required String employeeBranch,
     required String normalizedPosition,
     required String month,
     required String planPeriod,
-    required List> positionCascadeRows,
-    List> branchPlan = const [],
+    required List<JsonMap> positionCascadeRows,
+    List<JsonMap> branchPlan = const [],
     Map<String, double> monthlyOverrides = const {},
   }) async {
     try {
@@ -303,7 +284,7 @@ class PlanService {
         activeCsoCount = await getActiveCsoCount(employeeBranch);
       }
 
-      List> uploadedPlanRows = [];
+      List<JsonMap> uploadedPlanRows = [];
       if (branchPlan.isEmpty) {
         final planResp = await _client
             .from('uploaded_branch_plan_rows')
@@ -311,11 +292,11 @@ class PlanService {
             .eq('branch_name', employeeBranch)
             .eq('plan_period', planPeriod)
             .eq('is_active', true);
-        uploadedPlanRows = List>.from(planResp as List);
+        uploadedPlanRows = List<JsonMap>.from(planResp as List);
       }
 
       final monthCol = _monthToColumn(month);
-      final rows = >[];
+      final rows = <JsonMap>[];
 
       for (final rule in positionCascadeRows) {
         final applicableMonth = rule['applicable_month']?.toString();
@@ -434,34 +415,11 @@ class PlanService {
   }
 }
 
-/// Master switch for the in-app update prompt.
-///
-/// While the app is still in development / not yet published to the
-/// Play Store or App Store, keep this `false` so the update dialog is
-/// completely hidden regardless of what's in the Supabase `app_versions`
-/// table.
-///
-/// ─────────────────────────────────────────────────────────────────────
-/// TODO(release): flip this to `true` right before shipping to the
-/// Play Store / App Store so real users receive the update dialog.
-/// ─────────────────────────────────────────────────────────────────────
 const bool _enableInAppUpdateCheck = false;
 
-/// Checks for app updates and shows dialog if a newer version exists.
-/// Call this after successful authentication.
-/// - Disabled entirely while [_enableInAppUpdateCheck] is false
-/// - Skips on web (APK updates are Android-only)
-/// - Skips if offline (Supabase not reachable)
-/// - Shows force-update dialog (non-dismissible) when required
-/// - Shows optional update dialog with "Later" button otherwise
 Future<void> checkForAppUpdate(BuildContext context) async {
-  // Master kill-switch — see [_enableInAppUpdateCheck] above.
   if (!_enableInAppUpdateCheck) return;
-
-  // Skip version check on web — APK updates are Android-only
   if (kIsWeb) return;
-
-  // Skip if Supabase is not initialized (offline mode)
   if (!SupabaseService.isInitialized) return;
 
   try {
@@ -483,7 +441,6 @@ Future<void> checkForAppUpdate(BuildContext context) async {
     if (!context.mounted) return;
     await showUpdateDialog(context, versionInfo: versionInfo);
   } catch (e) {
-    // Offline or network error — skip silently, allow normal usage
     debugPrint('checkForAppUpdate error (skipped): $e');
   }
 }
