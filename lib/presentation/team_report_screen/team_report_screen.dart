@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -24,12 +23,11 @@ class TeamReportScreen extends StatefulWidget {
 class _TeamReportScreenState extends State<TeamReportScreen> {
   DateTime _selectedDate = DateTime.now();
   bool _isLoading = false;
-  List<Map<String, dynamic>> _teamData = [];
+  List> _teamData = [];
   String? _error;
   bool _isCapturing = false;
   String? _selectedStaffName;
 
-  final GlobalKey _offstageReportKey = GlobalKey();
   dynamic _realtimeChannel;
 
   // Overlay entry for full-report render
@@ -128,6 +126,20 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
   String get _displayDate =>
       '${_selectedDate.month}/${_selectedDate.day}/${_selectedDate.year}';
 
+  String _resolveBranchName() {
+    final user = SupabaseService.instance.currentUser;
+    if (user?.isDirector == true || user?.isAreaManager == true) {
+      return SupabaseService.instance.directorSelectedBranch ?? 'All Branches';
+    }
+    return user?.branch ?? 'Branch';
+  }
+
+  String _safeFileBaseName() {
+    final raw = _resolveBranchName().trim();
+    final cleaned = raw.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+    return cleaned.isEmpty ? 'Branch' : cleaned;
+  }
+
   Future<void> _loadData() async {
     if (!mounted) return;
     setState(() {
@@ -173,12 +185,13 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
     }
   }
 
-  List<Map<String, dynamic>> get _teamA =>
-      _filteredTeamData.where((e) => e['team'] == 'Team A').toList();
-  List<Map<String, dynamic>> get _teamB =>
-      _filteredTeamData.where((e) => e['team'] == 'Team B').toList();
+  List> get _visibleData => _filteredTeamData;
+  List> get _teamA =>
+      _visibleData.where((e) => e['team'] == 'Team A').toList();
+  List> get _teamB =>
+      _visibleData.where((e) => e['team'] == 'Team B').toList();
 
-  List<Map<String, dynamic>> get _filteredTeamData {
+  List> get _filteredTeamData {
     if (_selectedStaffName == null || _selectedStaffName!.isEmpty) {
       return _teamData;
     }
@@ -199,7 +212,7 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
       ..sort();
   }
 
-  Map<String, double> _calcTeamTotals(List<Map<String, dynamic>> rows) {
+  Map<String, double> _calcTeamTotals(List> rows) {
     double deposit = 0, collection = 0, cBase = 0;
     double aBirrRec = 0, aBirrAct = 0, cardRec = 0, cardAct = 0;
     double billerRec = 0, billerAct = 0, agentRec = 0, agentAct = 0;
@@ -269,6 +282,16 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
     return intVal < 0 ? '-$formatted' : formatted;
   }
 
+  String _csvNum(dynamic value) {
+    final formatted = _fmtTotal(value);
+    return '"$formatted"';
+  }
+
+  String _csvText(dynamic value) {
+    final text = (value ?? '').toString().replaceAll('"', '""');
+    return '"$text"';
+  }
+
   // ── Column widths — sized for full text visibility ──────────────────────
   static const double _nameW = 210.0; // full first+last name
   static const double _teamW = 72.0; // "Team A" / "Team B"
@@ -289,7 +312,7 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
   Future<Uint8List?> _captureFullReport() async {
     if (!mounted) return null;
 
-    final completer = Completer<Uint8List?>();
+    _removeOverlay();
     final captureKey = GlobalKey();
 
     _overlayEntry = OverlayEntry(
@@ -308,36 +331,33 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
 
     Overlay.of(context).insert(_overlayEntry!);
 
-    // Wait for 3 frames: layout → paint → raster
-    for (int i = 0; i < 3; i++) {
-      final fc = Completer<void>();
-      WidgetsBinding.instance.addPostFrameCallback((_) => fc.complete());
-      WidgetsBinding.instance.scheduleFrame();
-      await fc.future;
-    }
-
-    // Extra raster settle time
-    await Future.delayed(const Duration(milliseconds: 400));
-
     try {
+      // Wait for 3 frames: layout → paint → raster
+      for (int i = 0; i < 3; i++) {
+        final fc = Completer<void>();
+        WidgetsBinding.instance.addPostFrameCallback((_) => fc.complete());
+        WidgetsBinding.instance.scheduleFrame();
+        await fc.future;
+      }
+
+      // Extra raster settle time
+      await Future.delayed(const Duration(milliseconds: 400));
+
       final boundary =
           captureKey.currentContext?.findRenderObject()
               as RenderRepaintBoundary?;
-      if (boundary != null) {
-        final ui.Image image = await boundary.toImage(pixelRatio: 3.0);
-        final ByteData? byteData = await image.toByteData(
-          format: ui.ImageByteFormat.png,
-        );
-        completer.complete(byteData?.buffer.asUint8List());
-      } else {
-        completer.complete(null);
-      }
-    } catch (e) {
-      completer.complete(null);
-    }
+      if (boundary == null) return null;
 
-    _removeOverlay();
-    return completer.future;
+      final ui.Image image = await boundary.toImage(pixelRatio: 3.0);
+      final ByteData? byteData = await image.toByteData(
+        format: ui.ImageByteFormat.png,
+      );
+      return byteData?.buffer.asUint8List();
+    } catch (_) {
+      return null;
+    } finally {
+      _removeOverlay();
+    }
   }
 
   Future<void> _takeScreenshot() async {
@@ -384,9 +404,7 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
                     child: OutlinedButton.icon(
                       onPressed: () async {
                         Navigator.pop(ctx);
-                        final branch =
-                            SupabaseService.instance.currentUser?.branch ??
-                            'Branch';
+                        final branch = _safeFileBaseName();
                         await saveOrShareFile(
                           bytes: bytes,
                           fileName: '$branch Team Report.png',
@@ -428,27 +446,29 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
   }
 
   Future<void> _doShare(Uint8List bytes) async {
+    final branch = _safeFileBaseName();
+    final fileName = '$branch Team Report.png';
+    final text = '$branch Daily Work Done Team Report - $_displayDate';
     try {
-      final branch = SupabaseService.instance.currentUser?.branch ?? 'Branch';
       final xFile = XFile.fromData(
         bytes,
         mimeType: 'image/png',
-        name: '$branch Team Report.png',
+        name: fileName,
       );
       await SharePlus.instance.share(
         ShareParams(
           files: [xFile],
-          text: '$branch Daily Work Done Team Report - $_displayDate',
+          fileNameOverrides: [fileName],
+          text: text,
         ),
       );
     } catch (_) {
       if (mounted) {
-        final branch = SupabaseService.instance.currentUser?.branch ?? 'Branch';
         await saveOrShareFile(
           bytes: bytes,
-          fileName: '$branch Team Report.png',
+          fileName: fileName,
           mimeType: 'image/png',
-          shareText: '$branch Team Report - $_displayDate',
+          shareText: text,
         );
       }
     }
@@ -466,7 +486,7 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
       return;
     }
     try {
-      final branch = SupabaseService.instance.currentUser?.branch ?? 'Branch';
+      final branch = _safeFileBaseName();
       await saveOrShareFile(
         bytes: bytes,
         fileName: '$branch Team Report.png',
@@ -499,7 +519,7 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
       return;
     }
     try {
-      final branch = SupabaseService.instance.currentUser?.branch ?? 'Branch';
+      final branch = _safeFileBaseName();
       await saveOrShareFile(
         bytes: bytes,
         fileName: '$branch Team Report.pdf',
@@ -524,7 +544,7 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
     try {
       final csvContent = _buildCsvContent();
       final bytes = Uint8List.fromList(utf8.encode(csvContent));
-      final branch = SupabaseService.instance.currentUser?.branch ?? 'Branch';
+      final branch = _safeFileBaseName();
       await saveOrShareFile(
         bytes: bytes,
         fileName: '$branch Team Report.csv',
@@ -547,17 +567,18 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
 
   String _buildCsvContent() {
     final sb = StringBuffer();
-    final branch = SupabaseService.instance.currentUser?.branch ?? 'Branch';
-    sb.writeln('Daily Work Done Reporting Format For Team A and B Members');
+    final branch = _resolveBranchName();
+    final rows = _visibleData;
+    sb.writeln(_csvText('Daily Work Done Reporting Format For Team A and B Members'));
     sb.writeln(
-      'Branch,$branch,,,Date,$_displayDate,Staff Size,${_teamData.length}',
+      'Branch,${_csvText(branch)},,,Date,${_csvText(_displayDate)},Staff Size,${rows.length}',
     );
     sb.writeln(
       'Staff Name,TEAM,Deposit,Collection,C/Base,A-Birr Recruitment,A-Birr Activation,Card Recruitment,Card Activation,Billers Recruitment,Billers Activation,Agent Recruitment,Agent Activation,POS,E-School',
     );
     void writeRow(Map<String, dynamic> row) {
       sb.writeln(
-        '"${row['full_name'] ?? ''}",${row['team'] ?? ''},${_fmtTotal(row['incremental_deposit'], isAmount: true)},${_fmtTotal(row['cash_collection'], isAmount: true)},${_fmtTotal(row['customer_base'])},${_fmtTotal(row['a_birr_pro_activation'])},${_fmtTotal(row['a_birr_activation'])},${_fmtTotal(row['atm_card_activation'])},${_fmtTotal(row['card_activation'])},${_fmtTotal(row['biller_recruitment'])},${_fmtTotal(row['biller_activation'])},${_fmtTotal(row['agent_recruitment'])},${_fmtTotal(row['agent_activation'])},${_fmtTotal(row['pos_activation'])},${_fmtTotal(row['e_school'])}',
+        '${_csvText(row['full_name'])},${_csvText(row['team'])},${_csvNum(row['incremental_deposit'])},${_csvNum(row['cash_collection'])},${_csvNum(row['customer_base'])},${_csvNum(row['a_birr_pro_activation'])},${_csvNum(row['a_birr_activation'])},${_csvNum(row['atm_card_activation'])},${_csvNum(row['card_activation'])},${_csvNum(row['biller_recruitment'])},${_csvNum(row['biller_activation'])},${_csvNum(row['agent_recruitment'])},${_csvNum(row['agent_activation'])},${_csvNum(row['pos_activation'])},${_csvNum(row['e_school'])}',
       );
     }
 
@@ -566,18 +587,18 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
     }
     final ta = _calcTeamTotals(_teamA);
     sb.writeln(
-      'Total Team A,,${_fmtTotal(ta['deposit'], isAmount: true)},${_fmtTotal(ta['collection'], isAmount: true)},${_fmtTotal(ta['c_base'])},${_fmtTotal(ta['a_birr_rec'])},${_fmtTotal(ta['a_birr_act'])},${_fmtTotal(ta['card_rec'])},${_fmtTotal(ta['card_act'])},${_fmtTotal(ta['biller_rec'])},${_fmtTotal(ta['biller_act'])},${_fmtTotal(ta['agent_rec'])},${_fmtTotal(ta['agent_act'])},${_fmtTotal(ta['pos'])},${_fmtTotal(ta['e_school'])}',
+      'Total Team A,,${_csvNum(ta['deposit'])},${_csvNum(ta['collection'])},${_csvNum(ta['c_base'])},${_csvNum(ta['a_birr_rec'])},${_csvNum(ta['a_birr_act'])},${_csvNum(ta['card_rec'])},${_csvNum(ta['card_act'])},${_csvNum(ta['biller_rec'])},${_csvNum(ta['biller_act'])},${_csvNum(ta['agent_rec'])},${_csvNum(ta['agent_act'])},${_csvNum(ta['pos'])},${_csvNum(ta['e_school'])}',
     );
     for (final row in _teamB) {
       writeRow(row);
     }
     final tb = _calcTeamTotals(_teamB);
     sb.writeln(
-      'Total Team B,,${_fmtTotal(tb['deposit'], isAmount: true)},${_fmtTotal(tb['collection'], isAmount: true)},${_fmtTotal(tb['c_base'])},${_fmtTotal(tb['a_birr_rec'])},${_fmtTotal(tb['a_birr_act'])},${_fmtTotal(tb['card_rec'])},${_fmtTotal(tb['card_act'])},${_fmtTotal(tb['biller_rec'])},${_fmtTotal(tb['biller_act'])},${_fmtTotal(tb['agent_rec'])},${_fmtTotal(tb['agent_act'])},${_fmtTotal(tb['pos'])},${_fmtTotal(tb['e_school'])}',
+      'Total Team B,,${_csvNum(tb['deposit'])},${_csvNum(tb['collection'])},${_csvNum(tb['c_base'])},${_csvNum(tb['a_birr_rec'])},${_csvNum(tb['a_birr_act'])},${_csvNum(tb['card_rec'])},${_csvNum(tb['card_act'])},${_csvNum(tb['biller_rec'])},${_csvNum(tb['biller_act'])},${_csvNum(tb['agent_rec'])},${_csvNum(tb['agent_act'])},${_csvNum(tb['pos'])},${_csvNum(tb['e_school'])}',
     );
-    final br = _calcTeamTotals(_teamData);
+    final br = _calcTeamTotals(rows);
     sb.writeln(
-      'Total Branch,,${_fmtTotal(br['deposit'], isAmount: true)},${_fmtTotal(br['collection'], isAmount: true)},${_fmtTotal(br['c_base'])},${_fmtTotal(br['a_birr_rec'])},${_fmtTotal(br['a_birr_act'])},${_fmtTotal(br['card_rec'])},${_fmtTotal(br['card_act'])},${_fmtTotal(br['biller_rec'])},${_fmtTotal(br['biller_act'])},${_fmtTotal(br['agent_rec'])},${_fmtTotal(br['agent_act'])},${_fmtTotal(br['pos'])},${_fmtTotal(br['e_school'])}',
+      'Total Branch,,${_csvNum(br['deposit'])},${_csvNum(br['collection'])},${_csvNum(br['c_base'])},${_csvNum(br['a_birr_rec'])},${_csvNum(br['a_birr_act'])},${_csvNum(br['card_rec'])},${_csvNum(br['card_act'])},${_csvNum(br['biller_rec'])},${_csvNum(br['biller_act'])},${_csvNum(br['agent_rec'])},${_csvNum(br['agent_act'])},${_csvNum(br['pos'])},${_csvNum(br['e_school'])}',
     );
     return sb.toString();
   }
@@ -646,7 +667,7 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
   Widget _buildFullReportWidget({bool forCapture = false}) {
     final ta = _calcTeamTotals(_teamA);
     final tb = _calcTeamTotals(_teamB);
-    final br = _calcTeamTotals(_teamData);
+    final br = _calcTeamTotals(_visibleData);
     return Container(
       color: Colors.white,
       width: _totalW + 4,
@@ -690,16 +711,9 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
   }
 
   // ── HEADER SECTION (3 rows matching template) ──────────────────────────
-  // ── Header section: update A-Birr column header to standardized name ──
   Widget _buildHeaderSection() {
-    final staffSize = _teamData.length.toString();
-    // For director/area manager: always use the currently selected branch, never fall back to own branch
-    final user = SupabaseService.instance.currentUser;
-    final branchName = (user?.isDirector == true || user?.isAreaManager == true)
-        ? (SupabaseService.instance.directorSelectedBranch ??
-              user?.branch ??
-              'Branch')
-        : (user?.branch ?? 'Branch');
+    final staffSize = _visibleData.length.toString();
+    final branchName = _resolveBranchName();
     return Column(
       children: [
         // ── Row 1: meta ──
@@ -767,71 +781,60 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // Staff Name — spans both header rows (vertically merged)
                 _hdrCellFull(
                   'Staff Name',
                   w: _nameW,
                   border: const Border(right: _thin),
                 ),
-                // TEAM — spans both header rows
                 _hdrCellFull(
                   'TEAM',
                   w: _teamW,
                   border: const Border(right: _thin),
                 ),
-                // Deposit — spans both header rows
                 _hdrCellFull(
                   'Deposit',
                   w: _depW,
                   border: const Border(right: _thin),
                 ),
-                // Collection — spans both header rows
                 _hdrCellFull(
                   'Collection',
                   w: _colW,
                   border: const Border(right: _thin),
                 ),
-                // C/Base — spans both header rows
                 _hdrCellFull(
                   'C/Base',
                   w: _cbaseW,
                   border: const Border(right: _thin),
                 ),
-                // A-Birr: group header + sub-headers stacked
                 _hdrCellGrouped(
                   'A-Birr',
                   ['Recruitment', 'Activation'],
                   w: _actW * 2,
                   border: const Border(right: _thin),
                 ),
-                // Card: group header + sub-headers stacked
                 _hdrCellGrouped(
                   'Card',
                   ['Recruitment', 'Activation'],
                   w: _actW * 2,
                   border: const Border(right: _thin),
                 ),
-                // Billers: group header + sub-headers stacked
                 _hdrCellGrouped(
                   'Billers',
                   ['Recruitment', 'Activation'],
                   w: _actW * 2,
                   border: const Border(right: _thin),
                 ),
-                // Agent: group header + sub-headers stacked
                 _hdrCellGrouped(
                   'Agent',
                   ['Recruitment', 'Activation'],
                   w: _actW * 2,
                   border: const Border(right: _thin),
                 ),
-                // POS — spans both header rows
                 _hdrCellFull(
                   'POS',
                   w: _posW,
                   border: const Border(right: _thin),
                 ),
-                // E-School — spans both header rows
                 _hdrCellFull('E-School', w: _esW),
               ],
             ),
@@ -909,49 +912,41 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
                 w: _cbaseW,
                 border: const Border(right: _thin),
               ),
-              // A-Birr Recruitment (a_birr_pro_activation)
               _dataCell(
                 _fmt(row['a_birr_pro_activation']),
                 w: _actW,
                 border: const Border(right: _thin),
               ),
-              // A-Birr Activation (a_birr_activation)
               _dataCell(
                 _fmt(row['a_birr_activation']),
                 w: _actW,
                 border: const Border(right: _thin),
               ),
-              // Card Recruitment (atm_card_activation)
               _dataCell(
                 _fmt(row['atm_card_activation']),
                 w: _actW,
                 border: const Border(right: _thin),
               ),
-              // Card Activation (card_activation)
               _dataCell(
                 _fmt(row['card_activation']),
                 w: _actW,
                 border: const Border(right: _thin),
               ),
-              // Biller Recruitment
               _dataCell(
                 _fmt(row['biller_recruitment']),
                 w: _actW,
                 border: const Border(right: _thin),
               ),
-              // Biller Activation
               _dataCell(
                 _fmt(row['biller_activation']),
                 w: _actW,
                 border: const Border(right: _thin),
               ),
-              // Agent Recruitment
               _dataCell(
                 _fmt(row['agent_recruitment']),
                 w: _actW,
                 border: const Border(right: _thin),
               ),
-              // Agent Activation
               _dataCell(
                 _fmt(row['agent_activation']),
                 w: _actW,
@@ -975,11 +970,10 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
     Map<String, double> totals, {
     required bool isBranch,
   }) {
-    final bg = Colors.white;
     return Container(
-      decoration: BoxDecoration(
-        color: bg,
-        border: const Border(top: _thin),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(top: _thin),
       ),
       child: IntrinsicHeight(
         child: Row(
@@ -1009,56 +1003,48 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
               isBranch: isBranch,
               border: const Border(right: _thin),
             ),
-            // A-Birr Recruitment total
             _totalCell(
               _fmtTotal(totals['a_birr_rec']),
               w: _actW,
               isBranch: isBranch,
               border: const Border(right: _thin),
             ),
-            // A-Birr Activation total
             _totalCell(
               _fmtTotal(totals['a_birr_act']),
               w: _actW,
               isBranch: isBranch,
               border: const Border(right: _thin),
             ),
-            // Card Recruitment total
             _totalCell(
               _fmtTotal(totals['card_rec']),
               w: _actW,
               isBranch: isBranch,
               border: const Border(right: _thin),
             ),
-            // Card Activation total
             _totalCell(
               _fmtTotal(totals['card_act']),
               w: _actW,
               isBranch: isBranch,
               border: const Border(right: _thin),
             ),
-            // Biller Recruitment total
             _totalCell(
               _fmtTotal(totals['biller_rec']),
               w: _actW,
               isBranch: isBranch,
               border: const Border(right: _thin),
             ),
-            // Biller Activation total
             _totalCell(
               _fmtTotal(totals['biller_act']),
               w: _actW,
               isBranch: isBranch,
               border: const Border(right: _thin),
             ),
-            // Agent Recruitment total
             _totalCell(
               _fmtTotal(totals['agent_rec']),
               w: _actW,
               isBranch: isBranch,
               border: const Border(right: _thin),
             ),
-            // Agent Activation total
             _totalCell(
               _fmtTotal(totals['agent_act']),
               w: _actW,
@@ -1111,7 +1097,6 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
     );
   }
 
-  /// Full-height header cell — vertically centered, spans both header rows.
   Widget _hdrCellFull(String text, {required double w, Border? border}) {
     return Container(
       width: w,
@@ -1135,7 +1120,6 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
     );
   }
 
-  /// Grouped header cell — group label on top, sub-labels below, separated by a thin border.
   Widget _hdrCellGrouped(
     String groupLabel,
     List<String> subLabels, {
@@ -1149,7 +1133,6 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Group label row
           Container(
             width: w,
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
@@ -1170,7 +1153,6 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
               ),
             ),
           ),
-          // Sub-labels row
           Expanded(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1276,7 +1258,7 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
     final isManager = (user?.isManager ?? false) || isDirectorOrAreaManager;
     final ta = _calcTeamTotals(_teamA);
     final tb = _calcTeamTotals(_teamB);
-    final br = _calcTeamTotals(_teamData);
+    final br = _calcTeamTotals(_visibleData);
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -1305,8 +1287,7 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
           children: [
             Text(
               isDirectorOrAreaManager
-                  ? (SupabaseService.instance.directorSelectedBranch ??
-                        'All Branches')
+                  ? _resolveBranchName()
                   : 'Team Report',
               style: GoogleFonts.inter(
                 fontWeight: FontWeight.w700,
@@ -1334,17 +1315,17 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
                 ? const SizedBox(
                     width: 20,
                     height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
                   )
-                : const Icon(
-                    Icons.camera_alt_outlined,
-                    color: AppTheme.primary,
-                  ),
+                : const Icon(Icons.camera_alt_outlined, color: Colors.white),
             tooltip: 'Take Screenshot',
           ),
           IconButton(
             onPressed: _loadData,
-            icon: const Icon(Icons.refresh_rounded, color: AppTheme.primary),
+            icon: const Icon(Icons.refresh_rounded, color: Colors.white),
           ),
         ],
       ),
@@ -1477,7 +1458,7 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
                                       final bytes = await _captureFullReport();
                                       if (mounted) {
                                         setState(() => _isCapturing = false);
-                                        if (bytes != null) _doShare(bytes);
+                                        if (bytes != null) await _doShare(bytes);
                                       }
                                     },
                               icon: const Icon(Icons.share_outlined, size: 14),
