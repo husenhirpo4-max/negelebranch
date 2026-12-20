@@ -514,67 +514,442 @@ class PlanService {
   }
 }
 
-/// Master switch for the in-app update prompt.
-///
-/// While the app is still in development / not yet published to the
-/// Play Store or App Store, keep this `false` so the update dialog is
-/// completely hidden regardless of what's in the Supabase `app_versions`
-/// table.
-///
-/// ─────────────────────────────────────────────────────────────────────
-/// TODO(release): flip this to `true` right before shipping to the
-/// Play Store / App Store so real users receive the update dialog.
-/// ─────────────────────────────────────────────────────────────────────
 const bool _enableInAppUpdateCheck = false;
 
-/// Checks for app updates and shows dialog if a newer version exists.
-/// Call this after successful authentication.
-/// - Disabled entirely while [_enableInAppUpdateCheck] is false
-/// - Skips on web (APK updates are Android-only)
-/// - Skips if offline (Supabase not reachable)
-/// - Shows force-update dialog (non-dismissible) when required
-/// - Shows optional update dialog with "Later" button otherwise
 Future<void> checkForAppUpdate(BuildContext context) async {
-  // Master kill-switch — see [_enableInAppUpdateCheck] above.
   if (!_enableInAppUpdateCheck) return;
-
-  // Skip version check on web — APK updates are Android-only
   if (kIsWeb) return;
-
-  // Skip if Supabase is not initialized (offline mode)
   if (!SupabaseService.isInitialized) return;
 
   try {
     final versionInfo = await AppVersionService.instance.fetchLatestVersion();
     if (versionInfo == null) return;
 
-    // Primary gate: compare by semantic version name. This is the value
-    // shown in the dialog, bumped in pubspec.yaml, and read from the
-    // installed APK at runtime via package_info_plus. If our name is
-    // greater than or equal to the server's latest, there is nothing
-    // to update to — regardless of any `force_update` flag set on that
-    // server row (which only means "when this version IS newer than the
-    // user's, don't let them dismiss the dialog").
     final hasNewerName = AppVersionService.instance.isUpdateAvailableByName(
       versionInfo.versionName,
     );
 
-    // Secondary gate: hard minimum-supported-code floor. Only relevant
-    // when semver says we're OK but the server explicitly declares our
-    // build too old (e.g. an incompatible client). Uses version_code
-    // rather than the semantic name.
     final belowMinimumCode =
         AppVersionService.currentVersionCode <
         versionInfo.minimumSupportedVersion;
 
     if (!hasNewerName && !belowMinimumCode) {
-      return; // Already on latest by name AND above the minimum floor.
+      return;
     }
 
     if (!context.mounted) return;
     await showUpdateDialog(context, versionInfo: versionInfo);
   } catch (e) {
-    // Offline or network error — skip silently, allow normal usage
     debugPrint('checkForAppUpdate error (skipped): $e');
+  }
+}
+
+class TeamReportModel {
+  TeamReportModel({
+    required this.branchName,
+    required this.dateLabel,
+    required this.teamAMembers,
+    required this.teamBMembers,
+    required this.submittedCount,
+    required this.notSubmittedCount,
+  });
+
+  final String branchName;
+  final String dateLabel;
+  final List<JsonMap> teamAMembers;
+  final List<JsonMap> teamBMembers;
+  final int submittedCount;
+  final int notSubmittedCount;
+
+  int get totalStaff => teamAMembers.length + teamBMembers.length;
+
+  String get subUnsubHeader =>
+      'Sub: $submittedCount | Unsub: $notSubmittedCount';
+
+  JsonMap _sumTeam(List<JsonMap> rows) {
+    double deposit = 0;
+    double collection = 0;
+    double cBase = 0;
+    double aBirrRec = 0;
+    double aBirrAct = 0;
+    double cardRec = 0;
+    double cardAct = 0;
+    double billerRec = 0;
+    double billerAct = 0;
+    double agentRec = 0;
+    double agentAct = 0;
+    double pos = 0;
+    double eSchool = 0;
+
+    for (final r in rows) {
+      deposit += (r['deposit'] as num?)?.toDouble() ?? 0;
+      collection += (r['collection'] as num?)?.toDouble() ?? 0;
+      cBase += (r['c_base'] as num?)?.toDouble() ?? 0;
+      aBirrRec += (r['a_birr_rec'] as num?)?.toDouble() ?? 0;
+      aBirrAct += (r['a_birr_act'] as num?)?.toDouble() ?? 0;
+      cardRec += (r['card_rec'] as num?)?.toDouble() ?? 0;
+      cardAct += (r['card_act'] as num?)?.toDouble() ?? 0;
+      billerRec += (r['biller_rec'] as num?)?.toDouble() ?? 0;
+      billerAct += (r['biller_act'] as num?)?.toDouble() ?? 0;
+      agentRec += (r['agent_rec'] as num?)?.toDouble() ?? 0;
+      agentAct += (r['agent_act'] as num?)?.toDouble() ?? 0;
+      pos += (r['pos'] as num?)?.toDouble() ?? 0;
+      eSchool += (r['e_school'] as num?)?.toDouble() ?? 0;
+    }
+
+    return {
+      'deposit': deposit,
+      'collection': collection,
+      'c_base': cBase,
+      'a_birr_rec': aBirrRec,
+      'a_birr_act': aBirrAct,
+      'card_rec': cardRec,
+      'card_act': cardAct,
+      'biller_rec': billerRec,
+      'biller_act': billerAct,
+      'agent_rec': agentRec,
+      'agent_act': agentAct,
+      'pos': pos,
+      'e_school': eSchool,
+    };
+  }
+
+  JsonMap get teamATotals => _sumTeam(teamAMembers);
+  JsonMap get teamBTotals => _sumTeam(teamBMembers);
+
+  JsonMap get branchTotals {
+    final a = teamATotals;
+    final b = teamBTotals;
+    final keys = a.keys.toList();
+    final out = <String, dynamic>{};
+    for (final k in keys) {
+      out[k] = ((a[k] as double?) ?? 0) + ((b[k] as double?) ?? 0);
+    }
+    return out;
+  }
+
+  static TeamReportModel fromRows({
+    required String branchName,
+    required DateTime reportDate,
+    required List<JsonMap> staffRows,
+    required List<JsonMap> reportRows,
+  }) {
+    final submittedKeys = <String>{};
+    final latestByKey = <String, JsonMap>{};
+
+    for (final rep in reportRows) {
+      final id = (rep['employee_id'] ?? rep['staff_id'] ?? '')
+          .toString()
+          .trim()
+          .toLowerCase();
+      final name = (rep['employee_name'] ??
+              rep['staff_name'] ??
+              rep['full_name'] ??
+              rep['name'] ??
+              '')
+          .toString()
+          .trim()
+          .toLowerCase();
+      final key = id.isNotEmpty ? id : name;
+      if (key.isEmpty) continue;
+      submittedKeys.add(key);
+      latestByKey[key] = rep;
+    }
+
+    final teamA = <JsonMap>[];
+    final teamB = <JsonMap>[];
+    int matchedSubmitted = 0;
+
+    for (final emp in staffRows) {
+      final empId = (emp['id'] ?? emp['employee_id'] ?? emp['staff_id'] ?? '')
+          .toString()
+          .trim();
+      final empName =
+          (emp['full_name'] ?? emp['name'] ?? emp['staff_name'] ?? '')
+              .toString()
+              .trim();
+      final teamLabel = (emp['team'] ?? 'Team A').toString().trim();
+
+      final matchKey = submittedKeys.contains(empId.toLowerCase())
+          ? empId.toLowerCase()
+          : (submittedKeys.contains(empName.toLowerCase())
+              ? empName.toLowerCase()
+              : '');
+
+      final isSubmitted = matchKey.isNotEmpty;
+      if (isSubmitted) matchedSubmitted++;
+
+      final rep = isSubmitted ? (latestByKey[matchKey] ?? <String, dynamic>{}) : <String, dynamic>{};
+
+      final mergedRow = <String, dynamic>{
+        'name': empName.isNotEmpty ? empName : 'Staff',
+        'team': teamLabel,
+        'submitted': isSubmitted,
+        'deposit': (rep['deposit'] as num?)?.toDouble() ?? 0,
+        'collection': (rep['cash_collection'] ?? rep['collection'] as num?)
+                ?.toDouble() ??
+            0,
+        'c_base': (rep['c_base'] ?? rep['customer_base'] as num?)?.toDouble() ?? 0,
+        'a_birr_rec':
+            (rep['a_birr_recruitment'] ?? rep['a_birr_rec'] as num?)
+                    ?.toDouble() ??
+                0,
+        'a_birr_act':
+            (rep['a_birr_activation'] ?? rep['a_birr_act'] as num?)
+                    ?.toDouble() ??
+                0,
+        'card_rec': (rep['card_recruitment'] ?? rep['card_rec'] as num?)
+                ?.toDouble() ??
+            0,
+        'card_act': (rep['card_activation'] ?? rep['card_act'] as num?)
+                ?.toDouble() ??
+            0,
+        'biller_rec':
+            (rep['biller_recruitment'] ?? rep['biller_rec'] as num?)
+                    ?.toDouble() ??
+                0,
+        'biller_act':
+            (rep['biller_activation'] ?? rep['biller_act'] as num?)
+                    ?.toDouble() ??
+                0,
+        'agent_rec': (rep['agent_recruitment'] ?? rep['agent_rec'] as num?)
+                ?.toDouble() ??
+            0,
+        'agent_act': (rep['agent_activation'] ?? rep['agent_act'] as num?)
+                ?.toDouble() ??
+            0,
+        'pos': (rep['pos'] as num?)?.toDouble() ?? 0,
+        'e_school':
+            (rep['e_school'] ?? rep['school'] as num?)?.toDouble() ?? 0,
+      };
+
+      if (teamLabel.toLowerCase().contains('b')) {
+        teamB.add(mergedRow);
+      } else {
+        teamA.add(mergedRow);
+      }
+    }
+
+    final total = teamA.length + teamB.length;
+    final notSub = (total - matchedSubmitted) < 0 ? 0 : (total - matchedSubmitted);
+    final mm = reportDate.month.toString().padLeft(2, '0');
+    final dd = reportDate.day.toString().padLeft(2, '0');
+    final yyyy = reportDate.year.toString().padLeft(4, '0');
+
+    return TeamReportModel(
+      branchName: branchName,
+      dateLabel: '$mm/$dd/$yyyy',
+      teamAMembers: teamA,
+      teamBMembers: teamB,
+      submittedCount: matchedSubmitted,
+      notSubmittedCount: notSub,
+    );
+  }
+}
+
+class TeamReportScreen extends StatelessWidget {
+  const TeamReportScreen({super.key, required this.report});
+
+  final TeamReportModel report;
+
+  String _fmt(double v) {
+    if (v == v.roundToDouble()) {
+      return v.toInt().toString();
+    }
+    return v.toStringAsFixed(2);
+  }
+
+  Widget _totalsRow(String label, JsonMap t, {Color? bgColor}) {
+    return Container(
+      color: bgColor ?? const Color(0xFFF1F5F9),
+      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 170,
+            child: Text(
+              label,
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+            ),
+          ),
+          _cell(_fmt(t['deposit'] as double? ?? 0)),
+          _cell(_fmt(t['collection'] as double? ?? 0)),
+          _cell(_fmt(t['c_base'] as double? ?? 0)),
+          _cell(_fmt(t['a_birr_rec'] as double? ?? 0)),
+          _cell(_fmt(t['a_birr_act'] as double? ?? 0)),
+          _cell(_fmt(t['card_rec'] as double? ?? 0)),
+          _cell(_fmt(t['card_act'] as double? ?? 0)),
+          _cell(_fmt(t['biller_rec'] as double? ?? 0)),
+          _cell(_fmt(t['biller_act'] as double? ?? 0)),
+          _cell(_fmt(t['agent_rec'] as double? ?? 0)),
+          _cell(_fmt(t['agent_act'] as double? ?? 0)),
+          _cell(_fmt(t['pos'] as double? ?? 0)),
+          _cell(_fmt(t['e_school'] as double? ?? 0)),
+        ],
+      ),
+    );
+  }
+
+  Widget _cell(String text, {bool bold = true}) {
+    return SizedBox(
+      width: 78,
+      child: Text(
+        text,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: bold ? FontWeight.w600 : FontWeight.normal,
+        ),
+      ),
+    );
+  }
+
+  Widget _memberRow(JsonMap m) {
+    final submitted = m['submitted'] == true;
+    return Container(
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
+      ),
+      padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 8),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 170,
+            child: Row(
+              children: [
+                Icon(
+                  submitted ? Icons.check_circle : Icons.radio_button_unchecked,
+                  size: 14,
+                  color: submitted ? Colors.green : Colors.orange,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    m['name']?.toString() ?? '',
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          _cell(_fmt(m['deposit'] as double? ?? 0), bold: false),
+          _cell(_fmt(m['collection'] as double? ?? 0), bold: false),
+          _cell(_fmt(m['c_base'] as double? ?? 0), bold: false),
+          _cell(_fmt(m['a_birr_rec'] as double? ?? 0), bold: false),
+          _cell(_fmt(m['a_birr_act'] as double? ?? 0), bold: false),
+          _cell(_fmt(m['card_rec'] as double? ?? 0), bold: false),
+          _cell(_fmt(m['card_act'] as double? ?? 0), bold: false),
+          _cell(_fmt(m['biller_rec'] as double? ?? 0), bold: false),
+          _cell(_fmt(m['biller_act'] as double? ?? 0), bold: false),
+          _cell(_fmt(m['agent_rec'] as double? ?? 0), bold: false),
+          _cell(_fmt(m['agent_act'] as double? ?? 0), bold: false),
+          _cell(_fmt(m['pos'] as double? ?? 0), bold: false),
+          _cell(_fmt(m['e_school'] as double? ?? 0), bold: false),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Team Report'),
+      ),
+      body: Column(
+        children: [
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            color: const Color(0xFF0F294A),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              alignment: WrapAlignment.spaceBetween,
+              children: [
+                Text(
+                  report.subUnsubHeader,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                Text(
+                  'Branch: ${report.branchName}',
+                  style: const TextStyle(color: Colors.white),
+                ),
+                Text(
+                  'Date: ${report.dateLabel}',
+                  style: const TextStyle(color: Colors.white),
+                ),
+                Text(
+                  'Staff Size: ${report.totalStaff}',
+                  style: const TextStyle(color: Colors.white),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                width: 170 + (78 * 13) + 16,
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        color: const Color(0xFFE2E8F0),
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 8,
+                          horizontal: 8,
+                        ),
+                        child: Row(
+                          children: [
+                            const SizedBox(
+                              width: 170,
+                              child: Text(
+                                'Staff Name',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
+                            _cell('Deposit'),
+                            _cell('Collection'),
+                            _cell('C/Base'),
+                            _cell('A-Birr R'),
+                            _cell('A-Birr A'),
+                            _cell('Card R'),
+                            _cell('Card A'),
+                            _cell('Billers R'),
+                            _cell('Billers A'),
+                            _cell('Agent R'),
+                            _cell('Agent A'),
+                            _cell('POS'),
+                            _cell('E-School'),
+                          ],
+                        ),
+                      ),
+                      ...report.teamAMembers.map(_memberRow),
+                      _totalsRow('Total Team A', report.teamATotals),
+                      ...report.teamBMembers.map(_memberRow),
+                      _totalsRow('Total Team B', report.teamBTotals),
+                      _totalsRow(
+                        'Total Branch',
+                        report.branchTotals,
+                        bgColor: const Color(0xFFDBEAFE),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
