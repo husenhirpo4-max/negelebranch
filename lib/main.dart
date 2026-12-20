@@ -297,11 +297,6 @@ class PlanService {
     Map<String, double> monthlyOverrides = const {},
   }) async {
     try {
-      if (!Supabase.instance.client.auth.currentSessionIsExpired &&
-          _client.auth.currentUser == null) {
-        // Proceed if anon/service access is permitted by RLS
-      }
-
       final isCsoPos = _isCsoPosition(normalizedPosition);
       int activeCsoCount = 0;
       if (isCsoPos) {
