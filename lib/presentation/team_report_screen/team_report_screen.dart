@@ -13,6 +13,9 @@ import '../../services/supabase_service.dart';
 import 'team_report_export_web.dart'
     if (dart.library.io) 'team_report_export_io.dart';
 
+typedef ReportRow = Map<String, dynamic>;
+typedef ReportRows = List<ReportRow>;
+
 class TeamReportScreen extends StatefulWidget {
   const TeamReportScreen({super.key});
 
@@ -23,7 +26,7 @@ class TeamReportScreen extends StatefulWidget {
 class _TeamReportScreenState extends State<TeamReportScreen> {
   DateTime _selectedDate = DateTime.now();
   bool _isLoading = false;
-  List> _teamData = [];
+  ReportRows _teamData = [];
   String? _error;
   bool _isCapturing = false;
   String? _selectedStaffName;
@@ -59,7 +62,6 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
   }
 
   Future<void> _showDirectorBranchSelector(BuildContext context) async {
-    // Load authorized branches for this user (area manager = assigned only, director = all)
     final authorizedBranches = await SupabaseService.instance
         .getBranchSelectorOptions();
     final branches = ['All Branches', ...authorizedBranches];
@@ -152,7 +154,7 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
       );
       if (mounted) {
         setState(() {
-          _teamData = data;
+          _teamData = List<ReportRow>.from(data);
           _isLoading = false;
         });
       }
@@ -185,13 +187,13 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
     }
   }
 
-  List> get _visibleData => _filteredTeamData;
-  List> get _teamA =>
+  ReportRows get _visibleData => _filteredTeamData;
+  ReportRows get _teamA =>
       _visibleData.where((e) => e['team'] == 'Team A').toList();
-  List> get _teamB =>
+  ReportRows get _teamB =>
       _visibleData.where((e) => e['team'] == 'Team B').toList();
 
-  List> get _filteredTeamData {
+  ReportRows get _filteredTeamData {
     if (_selectedStaffName == null || _selectedStaffName!.isEmpty) {
       return _teamData;
     }
@@ -212,7 +214,7 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
       ..sort();
   }
 
-  Map<String, double> _calcTeamTotals(List> rows) {
+  Map<String, double> _calcTeamTotals(ReportRows rows) {
     double deposit = 0, collection = 0, cBase = 0;
     double aBirrRec = 0, aBirrAct = 0, cardRec = 0, cardAct = 0;
     double billerRec = 0, billerAct = 0, agentRec = 0, agentAct = 0;
@@ -221,10 +223,8 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
       deposit += (r['incremental_deposit'] ?? 0).toDouble();
       collection += (r['cash_collection'] ?? 0).toDouble();
       cBase += (r['customer_base'] ?? 0).toDouble();
-      // A-Birr: recruitment and activation are separate fields
       aBirrRec += (r['a_birr_pro_activation'] ?? 0).toDouble();
       aBirrAct += (r['a_birr_activation'] ?? 0).toDouble();
-      // Card: recruitment and activation are separate fields
       cardRec += (r['atm_card_activation'] ?? 0).toDouble();
       cardAct += (r['card_activation'] ?? 0).toDouble();
       billerRec += (r['biller_recruitment'] ?? 0).toDouble();
@@ -257,7 +257,6 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
         ? value.toDouble()
         : double.tryParse(value.toString()) ?? 0.0;
     if (v == 0) return '';
-    // Always whole number, comma-separated, NO decimals
     final intVal = v.toInt();
     final abs = intVal.abs();
     final formatted = abs.toString().replaceAllMapped(
@@ -272,7 +271,6 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
     final v = (value is num)
         ? value.toDouble()
         : double.tryParse(value.toString()) ?? 0.0;
-    // Always whole number, comma-separated, NO decimals
     final intVal = v.toInt();
     final abs = intVal.abs();
     final formatted = abs.toString().replaceAllMapped(
@@ -293,22 +291,19 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
   }
 
   // ── Column widths — sized for full text visibility ──────────────────────
-  static const double _nameW = 210.0; // full first+last name
-  static const double _teamW = 72.0; // "Team A" / "Team B"
-  static const double _depW = 130.0; // large deposit numbers
-  static const double _colW = 130.0; // large collection numbers
-  static const double _cbaseW = 80.0; // C/Base
-  static const double _actW = 110.0; // "Recruitment" / "Activation" full word
-  static const double _posW = 68.0; // POS
-  static const double _esW = 76.0; // E-School
+  static const double _nameW = 210.0;
+  static const double _teamW = 72.0;
+  static const double _depW = 130.0;
+  static const double _colW = 130.0;
+  static const double _cbaseW = 80.0;
+  static const double _actW = 110.0;
+  static const double _posW = 68.0;
+  static const double _esW = 76.0;
 
-  // Total width: name + team + dep + col + cbase + 8*act + pos + es
   double get _totalW =>
       _nameW + _teamW + _depW + _colW + _cbaseW + _actW * 8 + _posW + _esW;
 
   // ── CAPTURE via Overlay ────────────────────────────────────────────────
-  /// Inserts the full report widget into the Overlay (so it IS painted),
-  /// waits for layout + raster, captures, then removes the overlay.
   Future<Uint8List?> _captureFullReport() async {
     if (!mounted) return null;
 
@@ -332,7 +327,6 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
     Overlay.of(context).insert(_overlayEntry!);
 
     try {
-      // Wait for 3 frames: layout → paint → raster
       for (int i = 0; i < 3; i++) {
         final fc = Completer<void>();
         WidgetsBinding.instance.addPostFrameCallback((_) => fc.complete());
@@ -340,7 +334,6 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
         await fc.future;
       }
 
-      // Extra raster settle time
       await Future.delayed(const Duration(milliseconds: 400));
 
       final boundary =
@@ -569,14 +562,16 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
     final sb = StringBuffer();
     final branch = _resolveBranchName();
     final rows = _visibleData;
-    sb.writeln(_csvText('Daily Work Done Reporting Format For Team A and B Members'));
+    sb.writeln(
+      _csvText('Daily Work Done Reporting Format For Team A and B Members'),
+    );
     sb.writeln(
       'Branch,${_csvText(branch)},,,Date,${_csvText(_displayDate)},Staff Size,${rows.length}',
     );
     sb.writeln(
       'Staff Name,TEAM,Deposit,Collection,C/Base,A-Birr Recruitment,A-Birr Activation,Card Recruitment,Card Activation,Billers Recruitment,Billers Activation,Agent Recruitment,Agent Activation,POS,E-School',
     );
-    void writeRow(Map<String, dynamic> row) {
+    void writeRow(ReportRow row) {
       sb.writeln(
         '${_csvText(row['full_name'])},${_csvText(row['team'])},${_csvNum(row['incremental_deposit'])},${_csvNum(row['cash_collection'])},${_csvNum(row['customer_base'])},${_csvNum(row['a_birr_pro_activation'])},${_csvNum(row['a_birr_activation'])},${_csvNum(row['atm_card_activation'])},${_csvNum(row['card_activation'])},${_csvNum(row['biller_recruitment'])},${_csvNum(row['biller_activation'])},${_csvNum(row['agent_recruitment'])},${_csvNum(row['agent_activation'])},${_csvNum(row['pos_activation'])},${_csvNum(row['e_school'])}',
       );
@@ -716,7 +711,6 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
     final branchName = _resolveBranchName();
     return Column(
       children: [
-        // ── Row 1: meta ──
         Container(
           width: _totalW,
           decoration: const BoxDecoration(
@@ -765,7 +759,6 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
             ),
           ),
         ),
-        // ── Rows 2+3: column headers with vertical merge for fixed columns ──
         Container(
           width: _totalW,
           decoration: BoxDecoration(
@@ -869,7 +862,7 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
     );
   }
 
-  Widget _buildDataRow(Map<String, dynamic> row, {bool isManager = false}) {
+  Widget _buildDataRow(ReportRow row, {bool isManager = false}) {
     final reportId = row['id']?.toString() ?? '';
     final employeeName = row['full_name']?.toString() ?? '';
     return GestureDetector(
