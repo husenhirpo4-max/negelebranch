@@ -17,10 +17,12 @@ import 'core/app_export.dart';
 typedef JsonMap = Map<String, dynamic>;
 
 void main() {
+  // Wrap entire startup in a zone to catch all uncaught exceptions
   runZonedGuarded(
     () async {
       WidgetsFlutterBinding.ensureInitialized();
 
+      // 🚨 CRITICAL: Custom error handling - set FIRST before any async work
       ErrorWidget.builder = (FlutterErrorDetails details) {
         debugPrint('Flutter error caught: ${details.exception}');
         debugPrint('Stack trace: ${details.stack}');
@@ -31,9 +33,18 @@ void main() {
         usePathUrlStrategy();
       }
 
+      // Read the actual installed app version from the platform via
+      // package_info_plus. This is the single source of truth for the
+      // update-check logic downstream — no more env.json/pubspec drift.
       await AppVersionService.initialize();
+
+      // Initialize Supabase safely — never crash if it fails
       await _initializeSupabaseWithRetry();
 
+      // Restore a persisted "Remember Me" session, if any, so the router
+      // can send the user straight to the home screen instead of the
+      // login screen on the very first frame. Safe if Supabase failed to
+      // initialize — the call will simply return false.
       await SupabaseService.instance.restoreSession().timeout(
         const Duration(seconds: 8),
         onTimeout: () {
@@ -53,13 +64,17 @@ void main() {
       }
 
       GoRouter.optionURLReflectsImperativeAPIs = true;
+
+      // Initialize notification service for real device notifications
       await NotificationService.instance.initialize();
 
       runApp(const MyApp());
     },
     (error, stack) {
+      // Catch any uncaught async errors — prevents "App has stopped" crash
       debugPrint('Uncaught error in main zone: $error');
       debugPrint('Stack: $stack');
+      // Attempt to show the app even after a zone error
       try {
         runApp(
           MaterialApp(
@@ -97,7 +112,9 @@ void main() {
             ),
           ),
         );
-      } catch (_) {}
+      } catch (_) {
+        // Last resort — nothing more we can do
+      }
     },
   );
 }
@@ -142,6 +159,7 @@ class MyApp extends StatelessWidget {
           title: 'Daily Activity',
           theme: AppTheme.lightTheme,
           themeMode: ThemeMode.light,
+          // 🚨 CRITICAL: NEVER REMOVE OR MODIFY
           builder: (context, child) {
             final mq = MediaQuery.of(context);
             return MediaQuery(
@@ -149,6 +167,7 @@ class MyApp extends StatelessWidget {
               child: ClipRect(child: child ?? const SizedBox.shrink()),
             );
           },
+          // 🚨 END CRITICAL SECTION
           debugShowCheckedModeBanner: false,
           routerConfig: appRouter,
         );
@@ -157,6 +176,8 @@ class MyApp extends StatelessWidget {
   }
 }
 
+/// Service for calculating individual staff targets from uploaded branch plans,
+/// position cascade rules, and daily report submission counts.
 class PlanService {
   PlanService({SupabaseClient? client})
       : _client = client ?? Supabase.instance.client;
@@ -413,34 +434,147 @@ class PlanService {
       };
     }
   }
+
+  Future<JsonMap> getDailySubmissionSummary({
+    required String branchName,
+    required DateTime reportDate,
+    String employeesTable = 'employees',
+    String reportsTable = 'daily_reports',
+    String dateColumn = 'report_date',
+  }) async {
+    try {
+      final dateStr = reportDate.toIso8601String().split('T').first;
+
+      final staffResp = await _client
+          .from(employeesTable)
+          .select('id, full_name, name, position, role, is_active')
+          .eq('branch_name', branchName)
+          .eq('is_active', true);
+
+      final reportsResp = await _client
+          .from(reportsTable)
+          .select('employee_id, staff_id, employee_name')
+          .eq('branch_name', branchName)
+          .eq(dateColumn, dateStr);
+
+      final activeStaff = List<JsonMap>.from(staffResp as List);
+      final submissions = List<JsonMap>.from(reportsResp as List);
+
+      final submittedIds = <String>{};
+      final submittedNames = <String>{};
+
+      for (final sub in submissions) {
+        final id =
+            (sub['employee_id'] ?? sub['staff_id'] ?? '').toString().trim();
+        final name =
+            (sub['employee_name'] ?? '').toString().trim().toLowerCase();
+        if (id.isNotEmpty) submittedIds.add(id);
+        if (name.isNotEmpty) submittedNames.add(name);
+      }
+
+      final submittedStaff = <JsonMap>[];
+      final notSubmittedStaff = <JsonMap>[];
+
+      for (final emp in activeStaff) {
+        final empId = (emp['id'] ?? '').toString().trim();
+        final empName = (emp['full_name'] ?? emp['name'] ?? '')
+            .toString()
+            .trim()
+            .toLowerCase();
+
+        final isSubmitted = (empId.isNotEmpty && submittedIds.contains(empId)) ||
+            (empName.isNotEmpty && submittedNames.contains(empName));
+
+        if (isSubmitted) {
+          submittedStaff.add(emp);
+        } else {
+          notSubmittedStaff.add(emp);
+        }
+      }
+
+      return {
+        'date': dateStr,
+        'total_active_staff': activeStaff.length,
+        'submitted_count': submittedStaff.length,
+        'not_submitted_count': notSubmittedStaff.length,
+        'submitted_staff': submittedStaff,
+        'not_submitted_staff': notSubmittedStaff,
+      };
+    } catch (e) {
+      debugPrint('getDailySubmissionSummary error: $e');
+      return {
+        'error': e.toString(),
+        'total_active_staff': 0,
+        'submitted_count': 0,
+        'not_submitted_count': 0,
+        'submitted_staff': <JsonMap>[],
+        'not_submitted_staff': <JsonMap>[],
+      };
+    }
+  }
 }
 
+/// Master switch for the in-app update prompt.
+///
+/// While the app is still in development / not yet published to the
+/// Play Store or App Store, keep this `false` so the update dialog is
+/// completely hidden regardless of what's in the Supabase `app_versions`
+/// table.
+///
+/// ─────────────────────────────────────────────────────────────────────
+/// TODO(release): flip this to `true` right before shipping to the
+/// Play Store / App Store so real users receive the update dialog.
+/// ─────────────────────────────────────────────────────────────────────
 const bool _enableInAppUpdateCheck = false;
 
+/// Checks for app updates and shows dialog if a newer version exists.
+/// Call this after successful authentication.
+/// - Disabled entirely while [_enableInAppUpdateCheck] is false
+/// - Skips on web (APK updates are Android-only)
+/// - Skips if offline (Supabase not reachable)
+/// - Shows force-update dialog (non-dismissible) when required
+/// - Shows optional update dialog with "Later" button otherwise
 Future<void> checkForAppUpdate(BuildContext context) async {
+  // Master kill-switch — see [_enableInAppUpdateCheck] above.
   if (!_enableInAppUpdateCheck) return;
+
+  // Skip version check on web — APK updates are Android-only
   if (kIsWeb) return;
+
+  // Skip if Supabase is not initialized (offline mode)
   if (!SupabaseService.isInitialized) return;
 
   try {
     final versionInfo = await AppVersionService.instance.fetchLatestVersion();
     if (versionInfo == null) return;
 
+    // Primary gate: compare by semantic version name. This is the value
+    // shown in the dialog, bumped in pubspec.yaml, and read from the
+    // installed APK at runtime via package_info_plus. If our name is
+    // greater than or equal to the server's latest, there is nothing
+    // to update to — regardless of any `force_update` flag set on that
+    // server row (which only means "when this version IS newer than the
+    // user's, don't let them dismiss the dialog").
     final hasNewerName = AppVersionService.instance.isUpdateAvailableByName(
       versionInfo.versionName,
     );
 
+    // Secondary gate: hard minimum-supported-code floor. Only relevant
+    // when semver says we're OK but the server explicitly declares our
+    // build too old (e.g. an incompatible client). Uses version_code
+    // rather than the semantic name.
     final belowMinimumCode =
         AppVersionService.currentVersionCode <
         versionInfo.minimumSupportedVersion;
 
     if (!hasNewerName && !belowMinimumCode) {
-      return;
+      return; // Already on latest by name AND above the minimum floor.
     }
 
     if (!context.mounted) return;
     await showUpdateDialog(context, versionInfo: versionInfo);
   } catch (e) {
+    // Offline or network error — skip silently, allow normal usage
     debugPrint('checkForAppUpdate error (skipped): $e');
   }
 }
