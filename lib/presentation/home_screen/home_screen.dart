@@ -251,6 +251,39 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return (branch == null || branch.isEmpty) ? null : branch;
   }
 
+  String _extractDateKey(dynamic raw) {
+    if (raw == null) return '';
+    final str = raw.toString().trim();
+    if (str.isEmpty) return '';
+    if (str.length >= 10 && RegExp(r'^\d{4}-\d{2}-\d{2}').hasMatch(str)) {
+      return str.substring(0, 10);
+    }
+    final parsed = DateTime.tryParse(str);
+    if (parsed != null) {
+      final local = parsed.toLocal();
+      return '${local.year}-${local.month.toString().padLeft(2, '0')}-${local.day.toString().padLeft(2, '0')}';
+    }
+    return str;
+  }
+
+  bool _isExplicitlyUnsubmittedReport(Map report) {
+    final status =
+        (report['status'] ?? report['submission_status'] ?? report['state'] ?? '')
+            .toString()
+            .trim()
+            .toLowerCase();
+    if (status == 'draft' ||
+        status == 'pending' ||
+        status == 'not_submitted' ||
+        status == 'unsubmitted') {
+      return true;
+    }
+    if (report.containsKey('is_submitted') && report['is_submitted'] == false) {
+      return true;
+    }
+    return false;
+  }
+
   Future<List> _tryQueryTable(
     SupabaseClient client,
     List<String> candidates,
@@ -344,20 +377,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
       final submittedKeys = <String>{};
       final submittedNamesSet = <String>{};
+      int matchingDateReports = 0;
 
       for (final rawRep in rawReports) {
         final report = Map.from(rawRep as Map);
-        final rawDate =
-            (report['report_date'] ??
-                    report['date'] ??
-                    report['submitted_at'] ??
-                    report['created_at'] ??
-                    '')
-                .toString()
-                .trim();
+        if (_isExplicitlyUnsubmittedReport(report)) continue;
 
-        final reportDay =
-            rawDate.length >= 10 ? rawDate.substring(0, 10) : rawDate;
+        final rawDate =
+            report['report_date'] ??
+            report['date'] ??
+            report['submitted_at'] ??
+            report['created_at'];
+        final reportDay = _extractDateKey(rawDate);
         if (reportDay != dateKey) continue;
 
         final repBranch =
@@ -374,6 +405,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             !branchFilter.toLowerCase().contains(repBranch)) {
           continue;
         }
+
+        matchingDateReports++;
 
         for (final idField in [
           'staff_id',
@@ -403,6 +436,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         if (directName.isNotEmpty) {
           submittedNamesSet.add(directName);
         }
+      }
+
+      if (allStaffDisplayNames.isEmpty && submittedNamesSet.isEmpty) {
+        if (!mounted) return;
+        setState(() {
+          _submissionDebugNote =
+              'Date: $dateKey · Staff rows: ${filteredStaff.length} · Matching reports: $matchingDateReports';
+        });
+        return;
       }
 
       final submittedList = <String>[];
@@ -439,6 +481,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         }
       }
 
+      for (final extraName in submittedNamesSet) {
+        if (!submittedList.contains(extraName)) {
+          submittedList.add(extraName);
+        }
+      }
+
       submittedList.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
       notSubmittedList.sort(
         (a, b) => a.toLowerCase().compareTo(b.toLowerCase()),
@@ -451,7 +499,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _explicitSubmittedCount = null;
         _explicitNotSubmittedCount = null;
         _submissionDebugNote =
-            'Date: $dateKey · Staff rows: ${filteredStaff.length} · Reports matching date: ${submittedNamesSet.length + submittedKeys.length}';
+            'Date: $dateKey · Staff rows: ${filteredStaff.length} · Matching reports: $matchingDateReports';
       });
     } catch (e) {
       if (!mounted) return;
