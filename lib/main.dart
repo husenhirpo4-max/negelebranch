@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
 import 'package:sizer/sizer.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import './services/app_version_service.dart';
 import './services/notification_service.dart';
@@ -173,6 +174,271 @@ class MyApp extends StatelessWidget {
   }
 }
 
+/// Service for calculating individual staff targets from uploaded branch plans
+/// and position cascade rules.
+class PlanService {
+  PlanService({SupabaseClient? client})
+      : _client = client ?? Supabase.instance.client;
+
+  final SupabaseClient _client;
+
+  Future<int> getActiveCsoCount(String branchName) async {
+    final response = await _client
+        .from('employees')
+        .select('id, position, role')
+        .eq('branch_name', branchName)
+        .eq('is_active', true);
+
+    final list = List>.from(response as List);
+    final csoList = list.where((row) {
+      final pos = (row['position'] ?? row['role'] ?? '').toString();
+      return _isCsoPosition(pos);
+    }).toList();
+
+    return csoList.isNotEmpty ? csoList.length : list.length;
+  }
+
+  String _monthToColumn(String month) {
+    switch (month.trim().toLowerCase()) {
+      case 'jan':
+      case 'january':
+        return 'jan_target';
+      case 'feb':
+      case 'february':
+        return 'feb_target';
+      case 'mar':
+      case 'march':
+        return 'mar_target';
+      case 'apr':
+      case 'april':
+        return 'apr_target';
+      case 'may':
+        return 'may_target';
+      case 'jun':
+      case 'june':
+        return 'jun_target';
+      case 'jul':
+      case 'july':
+        return 'jul_target';
+      case 'aug':
+      case 'august':
+        return 'aug_target';
+      case 'sep':
+      case 'sept':
+      case 'september':
+        return 'sep_target';
+      case 'oct':
+      case 'october':
+        return 'oct_target';
+      case 'nov':
+      case 'november':
+        return 'nov_target';
+      case 'dec':
+      case 'december':
+        return 'dec_target';
+      default:
+        return 'monthly_target';
+    }
+  }
+
+  bool _isCsoPosition(String position) {
+    final p = position.trim().toLowerCase();
+    return p == 'cso' || p.contains('customer service officer');
+  }
+
+  double _getIndicatorCsoPoolPct(String indicatorKey) {
+    switch (indicatorKey.trim().toLowerCase()) {
+      case 'deposit':
+      case 'total_deposit':
+      case 'cash_collection':
+      case 'digital_banking':
+      case 'awash_birr_pro':
+        return 100.0;
+      default:
+        return 0.0;
+    }
+  }
+
+  bool _indicatorKeyMatches(String indicatorName, String indicatorKey) {
+    if (indicatorKey.isEmpty || indicatorName.isEmpty) return false;
+    final normName =
+        indicatorName.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '_');
+    final normKey =
+        indicatorKey.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '_');
+    return normName == normKey ||
+        normName.contains(normKey) ||
+        normKey.contains(normName);
+  }
+
+  bool _isCanonicalDepositName(String indicatorName) {
+    final lower = indicatorName.toLowerCase();
+    return !lower.contains('variance') &&
+        !lower.contains('achievement') &&
+        !lower.contains('growth %');
+  }
+
+  bool isAccountIndicator(String indicatorName) {
+    final lower = indicatorName.toLowerCase();
+    return lower.contains('account') || lower.contains('acct');
+  }
+
+  double applyAccountDivRule(double value, String indicatorName) {
+    return isAccountIndicator(indicatorName) ? value / 100.0 : value;
+  }
+
+  Future> buildIndividualPlanFromUploadedDocs({
+    required Map<String, dynamic> empData,
+    required String employeeBranch,
+    required String normalizedPosition,
+    required String month,
+    required String planPeriod,
+    required List> positionCascadeRows,
+    List> branchPlan = const [],
+    Map<String, double> monthlyOverrides = const {},
+  }) async {
+    try {
+      if (!Supabase.instance.client.auth.currentSessionIsExpired &&
+          _client.auth.currentUser == null) {
+        // Proceed if anon/service access is permitted by RLS
+      }
+
+      final isCsoPos = _isCsoPosition(normalizedPosition);
+      int activeCsoCount = 0;
+      if (isCsoPos) {
+        activeCsoCount = await getActiveCsoCount(employeeBranch);
+      }
+
+      List> uploadedPlanRows = [];
+      if (branchPlan.isEmpty) {
+        final planResp = await _client
+            .from('uploaded_branch_plan_rows')
+            .select()
+            .eq('branch_name', employeeBranch)
+            .eq('plan_period', planPeriod)
+            .eq('is_active', true);
+        uploadedPlanRows = List>.from(planResp as List);
+      }
+
+      final monthCol = _monthToColumn(month);
+      final rows = >[];
+
+      for (final rule in positionCascadeRows) {
+        final applicableMonth = rule['applicable_month']?.toString();
+        if (applicableMonth != null &&
+            applicableMonth.isNotEmpty &&
+            applicableMonth.toLowerCase() != month.toLowerCase()) {
+          continue;
+        }
+
+        final indicatorKey = rule['indicator_key']?.toString() ?? '';
+        final ruleIndicatorName = rule['indicator_display_name']?.toString() ??
+            rule['indicator_name']?.toString() ??
+            indicatorKey;
+
+        double cascadePct;
+        double? originalCsoPct;
+        int? csoCountUsed;
+
+        if (isCsoPos) {
+          final uploadedPct =
+              (rule['original_cso_percentage'] as num?)?.toDouble() ??
+                  (rule['cascade_percentage'] as num?)?.toDouble() ??
+                  _getIndicatorCsoPoolPct(indicatorKey);
+          originalCsoPct = uploadedPct;
+          csoCountUsed = activeCsoCount;
+          cascadePct =
+              activeCsoCount > 0 ? (uploadedPct / activeCsoCount) : 0.0;
+        } else {
+          cascadePct = (rule['cascade_percentage'] as num?)?.toDouble() ?? 0.0;
+          originalCsoPct =
+              (rule['original_cso_percentage'] as num?)?.toDouble();
+        }
+
+        if (cascadePct == 0 && originalCsoPct == null) continue;
+
+        final sourcePlanList =
+            branchPlan.isNotEmpty ? branchPlan : uploadedPlanRows;
+
+        final matchingPlanRows = sourcePlanList.where((bp) {
+          final bpKey = bp['cascade_indicator_key']?.toString() ?? '';
+          final bpName = bp['indicator_name']?.toString() ?? '';
+          return (indicatorKey.isNotEmpty && bpKey == indicatorKey) ||
+              _indicatorKeyMatches(bpName, indicatorKey) ||
+              (bpName.isNotEmpty &&
+                  bpName.toLowerCase() == ruleIndicatorName.toLowerCase());
+        }).toList();
+
+        if (matchingPlanRows.isEmpty) continue;
+
+        for (final planRow in matchingPlanRows) {
+          final cat =
+              (planRow['indicator_category'] as String? ?? '').toLowerCase();
+          final indName = planRow['indicator_name'] as String? ?? '';
+          if (cat == 'deposit' && !_isCanonicalDepositName(indName)) continue;
+
+          final rawMonthly = (planRow[monthCol] as num?)?.toDouble() ??
+              (planRow['monthly_target'] as num?)?.toDouble() ??
+              0.0;
+          final rawActual = (planRow['actual_value'] as num?)?.toDouble() ?? 0.0;
+
+          final overrideKey = '$indName|$month';
+          final effectiveMonthly = monthlyOverrides.containsKey(overrideKey)
+              ? monthlyOverrides[overrideKey]!
+              : rawMonthly;
+
+          final normalizedMonthly =
+              applyAccountDivRule(effectiveMonthly, indName);
+          final normalizedActual = applyAccountDivRule(rawActual, indName);
+
+          final individualTarget = normalizedMonthly * cascadePct / 100.0;
+          final individualActual = normalizedActual * cascadePct / 100.0;
+
+          rows.add({
+            'indicator_key': indicatorKey,
+            'indicator_name': indName,
+            'indicator_display_name': ruleIndicatorName,
+            'indicator_category': planRow['indicator_category'] ?? '',
+            'branch_monthly_target': normalizedMonthly,
+            'branch_actual': normalizedActual,
+            'cascade_percentage': cascadePct,
+            'original_cso_percentage': originalCsoPct,
+            'cso_count_at_calculation': csoCountUsed,
+            'individual_target': individualTarget,
+            'individual_actual': individualActual,
+            'is_percentage': planRow['is_percentage'] ?? false,
+            'indicator_order': planRow['indicator_order'] ?? 99,
+            'is_account_amount_indicator': false,
+            'account_div100_applied': isAccountIndicator(indName),
+            'source': 'uploaded_docs_fallback',
+          });
+        }
+      }
+
+      rows.sort(
+        (a, b) => (a['indicator_order'] as int).compareTo(
+          b['indicator_order'] as int,
+        ),
+      );
+
+      return {
+        'employee': empData,
+        'position': normalizedPosition,
+        'month': month,
+        'plan_period': planPeriod,
+        'rows': rows,
+        'source': 'uploaded_docs_fallback',
+      };
+    } catch (e) {
+      debugPrint('buildIndividualPlanFromUploadedDocs error: $e');
+      return {
+        'error': e.toString(),
+        'rows': [],
+        'source': 'uploaded_docs_fallback',
+      };
+    }
+  }
+}
+
 /// Master switch for the in-app update prompt.
 ///
 /// While the app is still in development / not yet published to the
@@ -207,27 +473,16 @@ Future<void> checkForAppUpdate(BuildContext context) async {
     final versionInfo = await AppVersionService.instance.fetchLatestVersion();
     if (versionInfo == null) return;
 
-    // Primary gate: compare by semantic version name. This is the value
-    // shown in the dialog, bumped in pubspec.yaml, and read from the
-    // installed APK at runtime via package_info_plus. If our name is
-    // greater than or equal to the server's latest, there is nothing
-    // to update to — regardless of any `force_update` flag set on that
-    // server row (which only means "when this version IS newer than the
-    // user's, don't let them dismiss the dialog").
     final hasNewerName = AppVersionService.instance.isUpdateAvailableByName(
       versionInfo.versionName,
     );
 
-    // Secondary gate: hard minimum-supported-code floor. Only relevant
-    // when semver says we're OK but the server explicitly declares our
-    // build too old (e.g. an incompatible client). Uses version_code
-    // rather than the semantic name.
     final belowMinimumCode =
         AppVersionService.currentVersionCode <
         versionInfo.minimumSupportedVersion;
 
     if (!hasNewerName && !belowMinimumCode) {
-      return; // Already on latest by name AND above the minimum floor.
+      return;
     }
 
     if (!context.mounted) return;
