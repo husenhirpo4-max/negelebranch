@@ -61,6 +61,173 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
     );
   }
 
+  bool _isRowSubmitted(ReportRow row) {
+    final submittedFlag = row['is_submitted'] ?? row['submitted'];
+    if (submittedFlag is bool) return submittedFlag;
+    if (submittedFlag is num) return submittedFlag != 0;
+    if (submittedFlag is String) {
+      final lower = submittedFlag.trim().toLowerCase();
+      if (lower == 'true' || lower == '1' || lower == 'yes') return true;
+      if (lower == 'false' || lower == '0' || lower == 'no') return false;
+    }
+
+    final status = (row['status'] ?? row['submission_status'] ?? '')
+        .toString()
+        .trim()
+        .toLowerCase();
+    if (status == 'not_submitted' ||
+        status == 'not submitted' ||
+        status == 'pending' ||
+        status == 'draft' ||
+        status == 'missing') {
+      return false;
+    }
+    if (status == 'submitted' ||
+        status == 'completed' ||
+        status == 'approved' ||
+        status == 'done') {
+      return true;
+    }
+
+    final submittedAt = row['submitted_at'] ?? row['created_at'];
+    if (submittedAt != null && submittedAt.toString().trim().isNotEmpty) {
+      return true;
+    }
+
+    const metricKeys = [
+      'incremental_deposit',
+      'cash_collection',
+      'customer_base',
+      'a_birr_pro_activation',
+      'a_birr_activation',
+      'atm_card_activation',
+      'card_activation',
+      'biller_recruitment',
+      'biller_activation',
+      'agent_recruitment',
+      'agent_activation',
+      'pos_activation',
+      'e_school',
+    ];
+    for (final k in metricKeys) {
+      final val = row[k];
+      if (val != null && val.toString().trim().isNotEmpty) {
+        final numVal = (val is num) ? val.toDouble() : double.tryParse(val.toString());
+        if (numVal != null && numVal != 0) return true;
+      }
+    }
+
+    return true;
+  }
+
+  String _rowStaffLabel(ReportRow row) {
+    final fullName = (row['full_name'] ?? '').toString().trim();
+    if (fullName.isNotEmpty) return fullName;
+    final username = (row['username'] ?? row['staff_name'] ?? '').toString().trim();
+    if (username.isNotEmpty) return username;
+    return 'Staff';
+  }
+
+  List<String> get _submittedStaffList {
+    final names = <String>[];
+    for (final row in _visibleData) {
+      if (_isRowSubmitted(row)) {
+        final label = _rowStaffLabel(row);
+        final team = (row['team'] ?? '').toString().trim();
+        names.add(team.isNotEmpty ? '$label ($team)' : label);
+      }
+    }
+    return names;
+  }
+
+  List<String> get _notSubmittedStaffList {
+    final names = <String>[];
+    for (final row in _visibleData) {
+      if (!_isRowSubmitted(row)) {
+        final label = _rowStaffLabel(row);
+        final team = (row['team'] ?? '').toString().trim();
+        names.add(team.isNotEmpty ? '$label ($team)' : label);
+      }
+    }
+    return names;
+  }
+
+  int get _submittedCount => _submittedStaffList.length;
+  int get _notSubmittedCount => _notSubmittedStaffList.length;
+
+  void _showSubmissionBreakdownDialog({required bool showSubmitted}) {
+    final title = showSubmitted
+        ? 'Submitted Staff ($_submittedCount)'
+        : 'Not Submitted Staff ($_notSubmittedCount)';
+    final items = showSubmitted ? _submittedStaffList : _notSubmittedStaffList;
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: Row(
+          children: [
+            Icon(
+              showSubmitted
+                  ? Icons.check_circle_rounded
+                  : Icons.pending_actions_rounded,
+              color: showSubmitted ? Colors.green.shade700 : Colors.deepOrange.shade700,
+              size: 20,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                title,
+                style: GoogleFonts.inter(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 15,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: items.isEmpty
+              ? Text(
+                  showSubmitted
+                      ? 'No staff marked as submitted for $_displayDate.'
+                      : 'All visible staff have submitted for $_displayDate.',
+                  style: GoogleFonts.inter(fontSize: 13, color: Colors.black87),
+                )
+              : ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 320),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: items.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (_, idx) => ListTile(
+                      dense: true,
+                      leading: Text(
+                        '${idx + 1}.',
+                        style: GoogleFonts.inter(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 12,
+                        ),
+                      ),
+                      title: Text(
+                        items[idx],
+                        style: GoogleFonts.inter(fontSize: 13),
+                      ),
+                    ),
+                  ),
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _showDirectorBranchSelector(BuildContext context) async {
     final authorizedBranches = await SupabaseService.instance
         .getBranchSelectorOptions();
@@ -198,16 +365,14 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
       return _teamData;
     }
     return _teamData.where((row) {
-      final name = (row['full_name'] ?? row['username'] ?? '')
-          .toString()
-          .toLowerCase();
+      final name = _rowStaffLabel(row).toLowerCase();
       return name.contains(_selectedStaffName!.toLowerCase());
     }).toList();
   }
 
   List<String> get _staffNames {
     return _teamData
-        .map((r) => (r['full_name'] ?? r['username'] ?? '').toString())
+        .map((r) => _rowStaffLabel(r))
         .where((n) => n.isNotEmpty)
         .toSet()
         .toList()
@@ -566,14 +731,15 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
       _csvText('Daily Work Done Reporting Format For Team A and B Members'),
     );
     sb.writeln(
-      'Branch,${_csvText(branch)},,,Date,${_csvText(_displayDate)},Staff Size,${rows.length}',
+      'Branch,${_csvText(branch)},,,Date,${_csvText(_displayDate)},Staff Size,${rows.length},Submitted,$_submittedCount,Not Submitted,$_notSubmittedCount',
     );
     sb.writeln(
-      'Staff Name,TEAM,Deposit,Collection,C/Base,A-Birr Recruitment,A-Birr Activation,Card Recruitment,Card Activation,Billers Recruitment,Billers Activation,Agent Recruitment,Agent Activation,POS,E-School',
+      'Staff Name,TEAM,Status,Deposit,Collection,C/Base,A-Birr Recruitment,A-Birr Activation,Card Recruitment,Card Activation,Billers Recruitment,Billers Activation,Agent Recruitment,Agent Activation,POS,E-School',
     );
     void writeRow(ReportRow row) {
+      final statusLabel = _isRowSubmitted(row) ? 'Submitted' : 'Not Submitted';
       sb.writeln(
-        '${_csvText(row['full_name'])},${_csvText(row['team'])},${_csvNum(row['incremental_deposit'])},${_csvNum(row['cash_collection'])},${_csvNum(row['customer_base'])},${_csvNum(row['a_birr_pro_activation'])},${_csvNum(row['a_birr_activation'])},${_csvNum(row['atm_card_activation'])},${_csvNum(row['card_activation'])},${_csvNum(row['biller_recruitment'])},${_csvNum(row['biller_activation'])},${_csvNum(row['agent_recruitment'])},${_csvNum(row['agent_activation'])},${_csvNum(row['pos_activation'])},${_csvNum(row['e_school'])}',
+        '${_csvText(row['full_name'])},${_csvText(row['team'])},${_csvText(statusLabel)},${_csvNum(row['incremental_deposit'])},${_csvNum(row['cash_collection'])},${_csvNum(row['customer_base'])},${_csvNum(row['a_birr_pro_activation'])},${_csvNum(row['a_birr_activation'])},${_csvNum(row['atm_card_activation'])},${_csvNum(row['card_activation'])},${_csvNum(row['biller_recruitment'])},${_csvNum(row['biller_activation'])},${_csvNum(row['agent_recruitment'])},${_csvNum(row['agent_activation'])},${_csvNum(row['pos_activation'])},${_csvNum(row['e_school'])}',
       );
     }
 
@@ -582,18 +748,18 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
     }
     final ta = _calcTeamTotals(_teamA);
     sb.writeln(
-      'Total Team A,,${_csvNum(ta['deposit'])},${_csvNum(ta['collection'])},${_csvNum(ta['c_base'])},${_csvNum(ta['a_birr_rec'])},${_csvNum(ta['a_birr_act'])},${_csvNum(ta['card_rec'])},${_csvNum(ta['card_act'])},${_csvNum(ta['biller_rec'])},${_csvNum(ta['biller_act'])},${_csvNum(ta['agent_rec'])},${_csvNum(ta['agent_act'])},${_csvNum(ta['pos'])},${_csvNum(ta['e_school'])}',
+      'Total Team A,,,${_csvNum(ta['deposit'])},${_csvNum(ta['collection'])},${_csvNum(ta['c_base'])},${_csvNum(ta['a_birr_rec'])},${_csvNum(ta['a_birr_act'])},${_csvNum(ta['card_rec'])},${_csvNum(ta['card_act'])},${_csvNum(ta['biller_rec'])},${_csvNum(ta['biller_act'])},${_csvNum(ta['agent_rec'])},${_csvNum(ta['agent_act'])},${_csvNum(ta['pos'])},${_csvNum(ta['e_school'])}',
     );
     for (final row in _teamB) {
       writeRow(row);
     }
     final tb = _calcTeamTotals(_teamB);
     sb.writeln(
-      'Total Team B,,${_csvNum(tb['deposit'])},${_csvNum(tb['collection'])},${_csvNum(tb['c_base'])},${_csvNum(tb['a_birr_rec'])},${_csvNum(tb['a_birr_act'])},${_csvNum(tb['card_rec'])},${_csvNum(tb['card_act'])},${_csvNum(tb['biller_rec'])},${_csvNum(tb['biller_act'])},${_csvNum(tb['agent_rec'])},${_csvNum(tb['agent_act'])},${_csvNum(tb['pos'])},${_csvNum(tb['e_school'])}',
+      'Total Team B,,,${_csvNum(tb['deposit'])},${_csvNum(tb['collection'])},${_csvNum(tb['c_base'])},${_csvNum(tb['a_birr_rec'])},${_csvNum(tb['a_birr_act'])},${_csvNum(tb['card_rec'])},${_csvNum(tb['card_act'])},${_csvNum(tb['biller_rec'])},${_csvNum(tb['biller_act'])},${_csvNum(tb['agent_rec'])},${_csvNum(tb['agent_act'])},${_csvNum(tb['pos'])},${_csvNum(tb['e_school'])}',
     );
     final br = _calcTeamTotals(rows);
     sb.writeln(
-      'Total Branch,,${_csvNum(br['deposit'])},${_csvNum(br['collection'])},${_csvNum(br['c_base'])},${_csvNum(br['a_birr_rec'])},${_csvNum(br['a_birr_act'])},${_csvNum(br['card_rec'])},${_csvNum(br['card_act'])},${_csvNum(br['biller_rec'])},${_csvNum(br['biller_act'])},${_csvNum(br['agent_rec'])},${_csvNum(br['agent_act'])},${_csvNum(br['pos'])},${_csvNum(br['e_school'])}',
+      'Total Branch,,,${_csvNum(br['deposit'])},${_csvNum(br['collection'])},${_csvNum(br['c_base'])},${_csvNum(br['a_birr_rec'])},${_csvNum(br['a_birr_act'])},${_csvNum(br['card_rec'])},${_csvNum(br['card_act'])},${_csvNum(br['biller_rec'])},${_csvNum(br['biller_act'])},${_csvNum(br['agent_rec'])},${_csvNum(br['agent_act'])},${_csvNum(br['pos'])},${_csvNum(br['e_school'])}',
     );
     return sb.toString();
   }
@@ -722,8 +888,9 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _hdrCell(
-                  '',
+                  'Sub: $_submittedCount | Unsub: $_notSubmittedCount',
                   w: _nameW + _teamW,
+                  sub: true,
                   border: const Border(right: _thin),
                 ),
                 _hdrCell(
@@ -864,7 +1031,7 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
 
   Widget _buildDataRow(ReportRow row, {bool isManager = false}) {
     final reportId = row['id']?.toString() ?? '';
-    final employeeName = row['full_name']?.toString() ?? '';
+    final employeeName = _rowStaffLabel(row);
     return GestureDetector(
       onLongPress: (isManager && reportId.isNotEmpty)
           ? () => _showDeleteConfirmation(reportId, employeeName)
@@ -1279,9 +1446,7 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              isDirectorOrAreaManager
-                  ? _resolveBranchName()
-                  : 'Team Report',
+              isDirectorOrAreaManager ? _resolveBranchName() : 'Team Report',
               style: GoogleFonts.inter(
                 fontWeight: FontWeight.w700,
                 color: Colors.white,
@@ -1348,7 +1513,7 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
             )
           : Column(
               children: [
-                // ── Action buttons ──
+                // ── Action buttons + Submitted / Not Submitted summary ──
                 Container(
                   color: Colors.white,
                   padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
@@ -1541,6 +1706,93 @@ class _TeamReportScreenState extends State<TeamReportScreen> {
                               ),
                             ),
                           ],
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      // Submitted vs Not Submitted counters
+                      Row(
+                        children: [
+                          Expanded(
+                            child: InkWell(
+                              onTap: () => _showSubmissionBreakdownDialog(
+                                showSubmitted: true,
+                              ),
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 7,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.green.shade50,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: Colors.green.shade300,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(
+                                      Icons.check_circle_rounded,
+                                      size: 15,
+                                      color: Colors.green.shade700,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      'Submitted: $_submittedCount',
+                                      style: GoogleFonts.inter(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.green.shade800,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: InkWell(
+                              onTap: () => _showSubmissionBreakdownDialog(
+                                showSubmitted: false,
+                              ),
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 7,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.deepOrange.shade50,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: Colors.deepOrange.shade200,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(
+                                      Icons.pending_actions_rounded,
+                                      size: 15,
+                                      color: Colors.deepOrange.shade700,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      'Not Submitted: $_notSubmittedCount',
+                                      style: GoogleFonts.inter(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.deepOrange.shade800,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
                         ],
                       ),
                       // Staff Name filter
