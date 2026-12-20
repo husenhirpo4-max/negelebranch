@@ -251,15 +251,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return (branch == null || branch.isEmpty) ? null : branch;
   }
 
-  Future<List>> _tryQueryTable(
+  Future<List> _tryQueryTable(
     SupabaseClient client,
     List<String> candidates,
   ) async {
     Object? lastError;
     for (final table in candidates) {
       try {
-        final raw = await client.from(table).select() as List;
-        return raw.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        final raw = await client.from(table).select();
+        if (raw is List) {
+          return raw;
+        }
       } catch (e) {
         lastError = e;
       }
@@ -278,7 +280,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         'users',
       ]);
 
-      final filteredStaff = rawStaff.where((row) {
+      final staffMaps = rawStaff.map((e) => Map.from(e as Map)).toList();
+
+      final filteredStaff = staffMaps.where((row) {
         if (row.containsKey('is_active') && row['is_active'] == false) {
           return false;
         }
@@ -341,7 +345,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final submittedKeys = <String>{};
       final submittedNamesSet = <String>{};
 
-      for (final report in rawReports) {
+      for (final rawRep in rawReports) {
+        final report = Map.from(rawRep as Map);
         final rawDate =
             (report['report_date'] ??
                     report['date'] ??
