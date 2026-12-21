@@ -514,32 +514,67 @@ class PlanService {
   }
 }
 
+/// Master switch for the in-app update prompt.
+///
+/// While the app is still in development / not yet published to the
+/// Play Store or App Store, keep this `false` so the update dialog is
+/// completely hidden regardless of what's in the Supabase `app_versions`
+/// table.
+///
+/// ─────────────────────────────────────────────────────────────────────
+/// TODO(release): flip this to `true` right before shipping to the
+/// Play Store / App Store so real users receive the update dialog.
+/// ─────────────────────────────────────────────────────────────────────
 const bool _enableInAppUpdateCheck = false;
 
+/// Checks for app updates and shows dialog if a newer version exists.
+/// Call this after successful authentication.
+/// - Disabled entirely while [_enableInAppUpdateCheck] is false
+/// - Skips on web (APK updates are Android-only)
+/// - Skips if offline (Supabase not reachable)
+/// - Shows force-update dialog (non-dismissible) when required
+/// - Shows optional update dialog with "Later" button otherwise
 Future<void> checkForAppUpdate(BuildContext context) async {
+  // Master kill-switch — see [_enableInAppUpdateCheck] above.
   if (!_enableInAppUpdateCheck) return;
+
+  // Skip version check on web — APK updates are Android-only
   if (kIsWeb) return;
+
+  // Skip if Supabase is not initialized (offline mode)
   if (!SupabaseService.isInitialized) return;
 
   try {
     final versionInfo = await AppVersionService.instance.fetchLatestVersion();
     if (versionInfo == null) return;
 
+    // Primary gate: compare by semantic version name. This is the value
+    // shown in the dialog, bumped in pubspec.yaml, and read from the
+    // installed APK at runtime via package_info_plus. If our name is
+    // greater than or equal to the server's latest, there is nothing
+    // to update to — regardless of any `force_update` flag set on that
+    // server row (which only means "when this version IS newer than the
+    // user's, don't let them dismiss the dialog").
     final hasNewerName = AppVersionService.instance.isUpdateAvailableByName(
       versionInfo.versionName,
     );
 
+    // Secondary gate: hard minimum-supported-code floor. Only relevant
+    // when semver says we're OK but the server explicitly declares our
+    // build too old (e.g. an incompatible client). Uses version_code
+    // rather than the semantic name.
     final belowMinimumCode =
         AppVersionService.currentVersionCode <
         versionInfo.minimumSupportedVersion;
 
     if (!hasNewerName && !belowMinimumCode) {
-      return;
+      return; // Already on latest by name AND above the minimum floor.
     }
 
     if (!context.mounted) return;
     await showUpdateDialog(context, versionInfo: versionInfo);
   } catch (e) {
+    // Offline or network error — skip silently, allow normal usage
     debugPrint('checkForAppUpdate error (skipped): $e');
   }
 }
@@ -638,7 +673,17 @@ class TeamReportModel {
     final latestByKey = <String, JsonMap>{};
 
     for (final rep in reportRows) {
-      final id = (rep['employee_id'] ?? rep['staff_id'] ?? '')
+      final statusVal = (rep['status'] ?? rep['submission_status'] ?? '')
+          .toString()
+          .trim()
+          .toLowerCase();
+      if (statusVal == 'draft' ||
+          statusVal == 'unsubmitted' ||
+          statusVal == 'none') {
+        continue;
+      }
+
+      final id = (rep['employee_id'] ?? rep['staff_id'] ?? rep['user_id'] ?? '')
           .toString()
           .trim()
           .toLowerCase();
@@ -663,61 +708,59 @@ class TeamReportModel {
     for (final emp in staffRows) {
       final empId = (emp['id'] ?? emp['employee_id'] ?? emp['staff_id'] ?? '')
           .toString()
-          .trim();
+          .trim()
+          .toLowerCase();
       final empName =
           (emp['full_name'] ?? emp['name'] ?? emp['staff_name'] ?? '')
               .toString()
               .trim();
+      final empNameKey = empName.toLowerCase();
       final teamLabel = (emp['team'] ?? 'Team A').toString().trim();
 
-      final matchKey = submittedKeys.contains(empId.toLowerCase())
-          ? empId.toLowerCase()
-          : (submittedKeys.contains(empName.toLowerCase())
-              ? empName.toLowerCase()
+      final matchKey = (empId.isNotEmpty && submittedKeys.contains(empId))
+          ? empId
+          : ((empNameKey.isNotEmpty && submittedKeys.contains(empNameKey))
+              ? empNameKey
               : '');
 
-      final isSubmitted = matchKey.isNotEmpty;
-      if (isSubmitted) matchedSubmitted++;
+      final bool isSubmitted = matchKey.isNotEmpty;
+      if (isSubmitted) {
+        matchedSubmitted++;
+      }
 
-      final rep = isSubmitted ? (latestByKey[matchKey] ?? <String, dynamic>{}) : <String, dynamic>{};
+      final rep = isSubmitted
+          ? (latestByKey[matchKey] ?? <String, dynamic>{})
+          : <String, dynamic>{};
 
       final mergedRow = <String, dynamic>{
         'name': empName.isNotEmpty ? empName : 'Staff',
         'team': teamLabel,
         'submitted': isSubmitted,
         'deposit': (rep['deposit'] as num?)?.toDouble() ?? 0,
-        'collection': (rep['cash_collection'] ?? rep['collection'] as num?)
-                ?.toDouble() ??
-            0,
-        'c_base': (rep['c_base'] ?? rep['customer_base'] as num?)?.toDouble() ?? 0,
+        'collection':
+            (rep['cash_collection'] ?? rep['collection'] as num?)?.toDouble() ?? 0,
+        'c_base':
+            (rep['c_base'] ?? rep['customer_base'] as num?)?.toDouble() ?? 0,
         'a_birr_rec':
-            (rep['a_birr_recruitment'] ?? rep['a_birr_rec'] as num?)
-                    ?.toDouble() ??
+            (rep['a_birr_recruitment'] ?? rep['a_birr_rec'] as num?)?.toDouble() ??
                 0,
         'a_birr_act':
-            (rep['a_birr_activation'] ?? rep['a_birr_act'] as num?)
-                    ?.toDouble() ??
+            (rep['a_birr_activation'] ?? rep['a_birr_act'] as num?)?.toDouble() ??
                 0,
-        'card_rec': (rep['card_recruitment'] ?? rep['card_rec'] as num?)
-                ?.toDouble() ??
-            0,
-        'card_act': (rep['card_activation'] ?? rep['card_act'] as num?)
-                ?.toDouble() ??
-            0,
+        'card_rec':
+            (rep['card_recruitment'] ?? rep['card_rec'] as num?)?.toDouble() ?? 0,
+        'card_act':
+            (rep['card_activation'] ?? rep['card_act'] as num?)?.toDouble() ?? 0,
         'biller_rec':
-            (rep['biller_recruitment'] ?? rep['biller_rec'] as num?)
-                    ?.toDouble() ??
+            (rep['biller_recruitment'] ?? rep['biller_rec'] as num?)?.toDouble() ??
                 0,
         'biller_act':
-            (rep['biller_activation'] ?? rep['biller_act'] as num?)
-                    ?.toDouble() ??
+            (rep['biller_activation'] ?? rep['biller_act'] as num?)?.toDouble() ??
                 0,
-        'agent_rec': (rep['agent_recruitment'] ?? rep['agent_rec'] as num?)
-                ?.toDouble() ??
-            0,
-        'agent_act': (rep['agent_activation'] ?? rep['agent_act'] as num?)
-                ?.toDouble() ??
-            0,
+        'agent_rec':
+            (rep['agent_recruitment'] ?? rep['agent_rec'] as num?)?.toDouble() ?? 0,
+        'agent_act':
+            (rep['agent_activation'] ?? rep['agent_act'] as num?)?.toDouble() ?? 0,
         'pos': (rep['pos'] as num?)?.toDouble() ?? 0,
         'e_school':
             (rep['e_school'] ?? rep['school'] as num?)?.toDouble() ?? 0,
