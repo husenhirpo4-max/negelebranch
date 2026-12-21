@@ -579,6 +579,50 @@ Future<void> checkForAppUpdate(BuildContext context) async {
   }
 }
 
+/// Normalizes any date string or DateTime to 'YYYY-MM-DD' so '12/21/2026'
+/// and '2026-12-21' match reliably.
+String normalizeReportDateKey(dynamic rawDate, {DateTime? fallbackDate}) {
+  if (rawDate is DateTime) {
+    final y = rawDate.year.toString().padLeft(4, '0');
+    final m = rawDate.month.toString().padLeft(2, '0');
+    final d = rawDate.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  final s = (rawDate ?? '').toString().trim();
+  if (s.isNotEmpty) {
+    final isoMatch = RegExp(r'^(\d{4})-(\d{1,2})-(\d{1,2})').firstMatch(s);
+    if (isoMatch != null) {
+      final y = isoMatch.group(1)!.padLeft(4, '0');
+      final m = isoMatch.group(2)!.padLeft(2, '0');
+      final d = isoMatch.group(3)!.padLeft(2, '0');
+      return '$y-$m-$d';
+    }
+
+    final slashMatch = RegExp(r'^(\d{1,2})/(\d{1,2})/(\d{4})').firstMatch(s);
+    if (slashMatch != null) {
+      final m = slashMatch.group(1)!.padLeft(2, '0');
+      final d = slashMatch.group(2)!.padLeft(2, '0');
+      final y = slashMatch.group(3)!.padLeft(4, '0');
+      return '$y-$m-$d';
+    }
+
+    final parsed = DateTime.tryParse(s);
+    if (parsed != null) {
+      final y = parsed.year.toString().padLeft(4, '0');
+      final m = parsed.month.toString().padLeft(2, '0');
+      final d = parsed.day.toString().padLeft(2, '0');
+      return '$y-$m-$d';
+    }
+  }
+
+  final fb = fallbackDate ?? DateTime.now();
+  final y = fb.year.toString().padLeft(4, '0');
+  final m = fb.month.toString().padLeft(2, '0');
+  final d = fb.day.toString().padLeft(2, '0');
+  return '$y-$m-$d';
+}
+
 class TeamReportModel {
   TeamReportModel({
     required this.branchName,
@@ -669,17 +713,30 @@ class TeamReportModel {
     required List<JsonMap> staffRows,
     required List<JsonMap> reportRows,
   }) {
+    final targetDateKey = normalizeReportDateKey(reportDate);
     final submittedKeys = <String>{};
     final latestByKey = <String, JsonMap>{};
 
     for (final rep in reportRows) {
+      final rowDateRaw = rep['report_date'] ??
+          rep['date'] ??
+          rep['submission_date'] ??
+          rep['created_at'];
+      if (rowDateRaw != null && rowDateRaw.toString().trim().isNotEmpty) {
+        final rowDateKey = normalizeReportDateKey(rowDateRaw);
+        if (rowDateKey != targetDateKey) {
+          continue;
+        }
+      }
+
       final statusVal = (rep['status'] ?? rep['submission_status'] ?? '')
           .toString()
           .trim()
           .toLowerCase();
       if (statusVal == 'draft' ||
           statusVal == 'unsubmitted' ||
-          statusVal == 'none') {
+          statusVal == 'none' ||
+          statusVal == 'pending') {
         continue;
       }
 
@@ -697,6 +754,7 @@ class TeamReportModel {
           .toLowerCase();
       final key = id.isNotEmpty ? id : name;
       if (key.isEmpty) continue;
+
       submittedKeys.add(key);
       latestByKey[key] = rep;
     }
