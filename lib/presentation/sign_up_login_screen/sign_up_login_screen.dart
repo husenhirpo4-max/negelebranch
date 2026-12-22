@@ -583,11 +583,11 @@ class _SignUpLoginScreenState extends State<SignUpLoginScreen>
         ),
         const SizedBox(width: 8),
         Text(
-          'Developed by Hussien.H',
+          'Developed by HHB',
           style: GoogleFonts.notoSerif(
             fontSize: 12,
-            color: _kMutedGray,
-            fontWeight: FontWeight.w600,
+            color: _kOrange,
+            fontWeight: FontWeight.w700,
           ),
         ),
       ],
