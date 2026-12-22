@@ -1429,178 +1429,187 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         child: RefreshIndicator(
           onRefresh: _loadData,
           color: AppTheme.accent,
-          child: CustomScrollView(
-            slivers: [
-              SliverAppBar(
-                backgroundColor: AppTheme.primary,
-                elevation: 0,
-                scrolledUnderElevation: 2,
-                shadowColor: AppTheme.cardShadowColor,
-                pinned: true,
-                titleSpacing: 4,
-                leading: Padding(
-                  padding: const EdgeInsets.all(8.0),
-                  child: Image.asset(
-                    'assets/images/awash_logo-1784852610292.png',
-                    fit: BoxFit.contain,
-                    semanticLabel: 'Awash Bank official logo',
-                  ),
-                ),
-                title: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      '$greeting,',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: Colors.white.withAlpha(200),
+          child: LayoutBuilder(
+            builder: (context, viewportConstraints) {
+              return CustomScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                slivers: [
+                  SliverAppBar(
+                    backgroundColor: AppTheme.primary,
+                    elevation: 0,
+                    scrolledUnderElevation: 2,
+                    shadowColor: AppTheme.cardShadowColor,
+                    pinned: true,
+                    titleSpacing: 4,
+                    leading: Padding(
+                      padding: const EdgeInsets.all(8.0),
+                      child: Image.asset(
+                        'assets/images/awash_logo-1784852610292.png',
+                        fit: BoxFit.contain,
+                        semanticLabel: 'Awash Bank official logo',
                       ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                     ),
-                    Text(
-                      _appBarTitle,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w700,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                    title: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '$greeting,',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: Colors.white.withAlpha(200),
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          _appBarTitle,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-                actions: [
-                  if (moreItems.isNotEmpty)
-                    PopupMenuButton<int>(
-                      tooltip: 'More',
-                      offset: const Offset(0, 48),
-                      color: Colors.white,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 4,
-                          vertical: 4,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              'More',
-                              style: theme.textTheme.labelMedium?.copyWith(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w700,
-                              ),
+                    actions: [
+                      if (moreItems.isNotEmpty)
+                        PopupMenuButton<int>(
+                          tooltip: 'More',
+                          offset: const Offset(0, 48),
+                          color: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 4,
                             ),
-                            const Icon(
-                              Icons.arrow_drop_down_rounded,
-                              color: Colors.white,
-                              size: 18,
-                            ),
-                          ],
-                        ),
-                      ),
-                      itemBuilder: (_) => [
-                        for (var i = 0; i < moreItems.length; i++)
-                          PopupMenuItem<int>(
-                            value: i,
                             child: Row(
+                              mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(
-                                  moreItems[i].icon,
-                                  color: moreItems[i].color,
-                                  size: 20,
-                                ),
-                                const SizedBox(width: 10),
-                                Flexible(
-                                  child: Text(
-                                    moreItems[i].label,
-                                    style: const TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                                Text(
+                                  'More',
+                                  style: theme.textTheme.labelMedium?.copyWith(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w700,
                                   ),
+                                ),
+                                const Icon(
+                                  Icons.arrow_drop_down_rounded,
+                                  color: Colors.white,
+                                  size: 18,
                                 ),
                               ],
                             ),
                           ),
-                      ],
-                      onSelected: (index) => moreItems[index].onTap(),
-                    ),
-                  IconButton(
-                    padding: const EdgeInsets.all(6),
-                    constraints: const BoxConstraints(),
-                    onPressed: () =>
-                        context.push(AppRoutes.changePasswordScreen),
-                    icon: const Icon(
-                      Icons.lock_outline_rounded,
-                      color: Colors.white,
-                      size: 21,
-                    ),
-                    tooltip: 'Change Password',
-                  ),
-                  if (_isManagerOrDirector)
-                    IconButton(
-                      padding: const EdgeInsets.all(6),
-                      constraints: const BoxConstraints(),
-                      onPressed: () =>
-                          context.push(AppRoutes.managerStaffPanelScreen),
-                      icon: const Icon(
-                        Icons.manage_accounts_rounded,
-                        color: Colors.white,
-                        size: 21,
-                      ),
-                      tooltip: 'Staff Credentials',
-                    ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: CircleAvatar(
-                      radius: 15,
-                      backgroundColor: AppTheme.accent.withAlpha(220),
-                      child: Text(
-                        _userInitials,
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 10,
+                          itemBuilder: (_) => [
+                            for (var i = 0; i < moreItems.length; i++)
+                              PopupMenuItem<int>(
+                                value: i,
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      moreItems[i].icon,
+                                      color: moreItems[i].color,
+                                      size: 20,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Flexible(
+                                      child: Text(
+                                        moreItems[i].label,
+                                        style: const TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                          onSelected: (index) => moreItems[index].onTap(),
                         ),
+                      IconButton(
+                        padding: const EdgeInsets.all(6),
+                        constraints: const BoxConstraints(),
+                        onPressed: () =>
+                            context.push(AppRoutes.changePasswordScreen),
+                        icon: const Icon(
+                          Icons.lock_outline_rounded,
+                          color: Colors.white,
+                          size: 21,
+                        ),
+                        tooltip: 'Change Password',
                       ),
-                    ),
-                  ),
-                  IconButton(
-                    padding: const EdgeInsets.fromLTRB(4, 6, 8, 6),
-                    constraints: const BoxConstraints(),
-                    onPressed: _handleLogout,
-                    icon: const Icon(
-                      Icons.logout_rounded,
-                      color: Colors.white,
-                      size: 20,
-                    ),
-                    tooltip: 'Logout',
-                  ),
-                ],
-              ),
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                  child: _isLoading
-                      ? const Center(
-                          child: Padding(
-                            padding: EdgeInsets.all(40),
-                            child: CircularProgressIndicator(
-                              color: AppTheme.accent,
+                      if (_isManagerOrDirector)
+                        IconButton(
+                          padding: const EdgeInsets.all(6),
+                          constraints: const BoxConstraints(),
+                          onPressed: () =>
+                              context.push(AppRoutes.managerStaffPanelScreen),
+                          icon: const Icon(
+                            Icons.manage_accounts_rounded,
+                            color: Colors.white,
+                            size: 21,
+                          ),
+                          tooltip: 'Staff Credentials',
+                        ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: CircleAvatar(
+                          radius: 15,
+                          backgroundColor: AppTheme.accent.withAlpha(220),
+                          child: Text(
+                            _userInitials,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 10,
                             ),
                           ),
-                        )
-                      : _isManagerOrDirector
-                      ? _buildManagerContent(theme, moreItems)
-                      : _buildStaffContent(theme, moreItems),
-                ),
-              ),
-            ],
+                        ),
+                      ),
+                      IconButton(
+                        padding: const EdgeInsets.fromLTRB(4, 6, 8, 6),
+                        constraints: const BoxConstraints(),
+                        onPressed: _handleLogout,
+                        icon: const Icon(
+                          Icons.logout_rounded,
+                          color: Colors.white,
+                          size: 20,
+                        ),
+                        tooltip: 'Logout',
+                      ),
+                    ],
+                  ),
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                      child: _isLoading
+                          ? const Center(
+                              child: Padding(
+                                padding: EdgeInsets.all(40),
+                                child: CircularProgressIndicator(
+                                  color: AppTheme.accent,
+                                ),
+                              ),
+                            )
+                          : _isManagerOrDirector
+                          ? _buildManagerContent(
+                              theme,
+                              moreItems,
+                              viewportConstraints.maxHeight,
+                            )
+                          : _buildStaffContent(theme, moreItems),
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -2022,131 +2031,144 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     context.push(AppRoutes.myLettersScreen);
   }
 
-  Widget _buildManagerContent(ThemeData theme, List<_MenuItem> moreItems) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              colors: [AppTheme.primaryDark, AppTheme.primary],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: Colors.white.withAlpha(60), width: 1),
-            boxShadow: [
-              BoxShadow(
-                color: AppTheme.primaryDark.withAlpha(100),
-                blurRadius: 12,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(10),
-                  boxShadow: [
-                    BoxShadow(
-                      color: AppTheme.accent.withAlpha(80),
-                      blurRadius: 10,
-                      offset: const Offset(0, 3),
-                    ),
-                  ],
+  Widget _buildManagerContent(
+    ThemeData theme,
+    List<_MenuItem> moreItems,
+    double viewportHeight,
+  ) {
+    final minSectionHeight = (viewportHeight - kToolbarHeight - 24)
+        .clamp(0.0, double.infinity);
+
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: minSectionHeight),
+      child: IntrinsicHeight(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [AppTheme.primaryDark, AppTheme.primary],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
                 ),
-                padding: const EdgeInsets.all(4),
-                child: Image.asset(
-                  'assets/images/awash_logo-1784852610292.png',
-                  fit: BoxFit.contain,
-                  semanticLabel: 'Awash Bank official logo',
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _managerRoleLabel,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w700,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    Text(
-                      _managerSubtitle,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: Colors.white.withAlpha(220),
-                        fontWeight: FontWeight.w600,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
-              ),
-              if (_isDirector || _isAreaManager) ...[
-                const SizedBox(width: 6),
-                TextButton.icon(
-                  onPressed: _showDirectorBranchSelector,
-                  icon: const Icon(
-                    Icons.filter_list_rounded,
-                    color: Colors.white,
-                    size: 16,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: Colors.white.withAlpha(60), width: 1),
+                boxShadow: [
+                  BoxShadow(
+                    color: AppTheme.primaryDark.withAlpha(100),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
                   ),
-                  label: const Text(
-                    'Branch',
-                    style: TextStyle(
+                ],
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
                       color: Colors.white,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
+                      borderRadius: BorderRadius.circular(10),
+                      boxShadow: [
+                        BoxShadow(
+                          color: AppTheme.accent.withAlpha(80),
+                          blurRadius: 10,
+                          offset: const Offset(0, 3),
+                        ),
+                      ],
+                    ),
+                    padding: const EdgeInsets.all(4),
+                    child: Image.asset(
+                      'assets/images/awash_logo-1784852610292.png',
+                      fit: BoxFit.contain,
+                      semanticLabel: 'Awash Bank official logo',
                     ),
                   ),
-                  style: TextButton.styleFrom(
-                    backgroundColor: Colors.white.withAlpha(40),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 6,
-                    ),
-                    minimumSize: Size.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _managerRoleLabel,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          _managerSubtitle,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: Colors.white.withAlpha(220),
+                            fontWeight: FontWeight.w600,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
                     ),
                   ),
-                ),
-              ],
+                  if (_isDirector || _isAreaManager) ...[
+                    const SizedBox(width: 6),
+                    TextButton.icon(
+                      onPressed: _showDirectorBranchSelector,
+                      icon: const Icon(
+                        Icons.filter_list_rounded,
+                        color: Colors.white,
+                        size: 16,
+                      ),
+                      label: const Text(
+                        'Branch',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      style: TextButton.styleFrom(
+                        backgroundColor: Colors.white.withAlpha(40),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            _QuickAccessDropdown(items: _buildMenuItems(), theme: theme),
+            if (moreItems.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              _MoreMenuDropdown(items: moreItems, theme: theme),
             ],
-          ),
+            const SizedBox(height: 8),
+            _buildSubmissionStatusBelowMore(theme),
+            const SizedBox(height: 10),
+            _buildAwashLogoCard(),
+            const Spacer(),
+            const SizedBox(height: 16),
+            _buildDeveloperBadge(theme),
+          ],
         ),
-        const SizedBox(height: 8),
-        _QuickAccessDropdown(items: _buildMenuItems(), theme: theme),
-        if (moreItems.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          _MoreMenuDropdown(items: moreItems, theme: theme),
-        ],
-        const SizedBox(height: 8),
-        _buildSubmissionStatusBelowMore(theme),
-        const SizedBox(height: 8),
-        _buildAwashLogoCard(),
-        const SizedBox(height: 8),
-        _buildDeveloperBadge(theme),
-      ],
+      ),
     );
   }
 
   Widget _buildAwashLogoCard() {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 16),
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(14),
@@ -2160,7 +2182,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 140, maxHeight: 96),
+          constraints: const BoxConstraints(maxWidth: 168, maxHeight: 116),
           child: Image.asset(
             'assets/images/awash_logo-1784852610292.png',
             fit: BoxFit.contain,
@@ -2237,7 +2259,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   overflow: TextOverflow.ellipsis,
                 ),
                 Text(
-                  '${_user?.branch ?? 'Branch'} · Daily KPI System',
+                  'Daily KPI System',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: Colors.white.withAlpha(190),
                     fontSize: 10,
