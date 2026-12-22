@@ -135,6 +135,7 @@ class _SignUpLoginScreenState extends State<SignUpLoginScreen>
     final screenWidth = mediaQuery.size.width;
     final viewInsetsBottom = mediaQuery.viewInsets.bottom;
     final isDesktop = screenWidth >= 1024;
+    const verticalPadding = 24.0;
 
     return Scaffold(
       backgroundColor: _kLightGray,
@@ -144,35 +145,50 @@ class _SignUpLoginScreenState extends State<SignUpLoginScreen>
         onTap: _unfocusInputs,
         child: FadeTransition(
           opacity: _fadeAnimation,
-          child: SizedBox(
-            width: screenWidth,
-            height: mediaQuery.size.height,
-            child: SingleChildScrollView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: EdgeInsets.fromLTRB(
-                isDesktop ? 24 : 16,
-                28,
-                isDesktop ? 24 : 16,
-                28 + (viewInsetsBottom > 0 ? 12 : 0),
-              ),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 420),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (_sessionInvalidated) ...[
-                        _buildSessionBanner(),
-                        const SizedBox(height: 16),
-                      ],
-                      _buildLoginCard(),
-                      const SizedBox(height: 20),
-                      _buildDeveloperCredit(),
-                    ],
+          child: SafeArea(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final minContentHeight =
+                    (constraints.maxHeight - (verticalPadding * 2))
+                        .clamp(0.0, double.infinity);
+
+                return SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: EdgeInsets.fromLTRB(
+                    isDesktop ? 24 : 16,
+                    verticalPadding,
+                    isDesktop ? 24 : 16,
+                    verticalPadding + (viewInsetsBottom > 0 ? 12 : 0),
                   ),
-                ),
-              ),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: minContentHeight),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 420),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (_sessionInvalidated) ...[
+                                  _buildSessionBanner(),
+                                  const SizedBox(height: 16),
+                                ],
+                                _buildLoginCard(),
+                              ],
+                            ),
+                            const SizedBox(height: 36),
+                            _buildLowerActionAndCredit(),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
             ),
           ),
         ),
@@ -441,60 +457,67 @@ class _SignUpLoginScreenState extends State<SignUpLoginScreen>
               ),
             ],
           ),
-
-          const SizedBox(height: 24),
-
-          // ── Log In button ──
-          SizedBox(
-            height: 50,
-            child: ElevatedButton(
-              onPressed: _isLoading ? null : _handleLogin,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: _kDeepBlue,
-                foregroundColor: _kWhite,
-                disabledBackgroundColor: _kDeepBlue.withAlpha(130),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                elevation: 2,
-                shadowColor: _kDeepBlue.withAlpha(70),
-              ),
-              child: _isLoading
-                  ? Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: _kOrange,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Text(
-                          'Signing In...',
-                          style: GoogleFonts.notoSerif(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 15,
-                            color: _kWhite,
-                          ),
-                        ),
-                      ],
-                    )
-                  : Text(
-                      'Log In',
-                      style: GoogleFonts.notoSerif(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 15,
-                        color: _kWhite,
-                        letterSpacing: 0.3,
-                      ),
-                    ),
-            ),
-          ),
         ],
       ),
+    );
+  }
+
+  Widget _buildLowerActionAndCredit() {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: 50,
+          child: ElevatedButton(
+            onPressed: _isLoading ? null : _handleLogin,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _kDeepBlue,
+              foregroundColor: _kWhite,
+              disabledBackgroundColor: _kDeepBlue.withAlpha(130),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              elevation: 2,
+              shadowColor: _kDeepBlue.withAlpha(70),
+            ),
+            child: _isLoading
+                ? Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: _kOrange,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        'Signing In...',
+                        style: GoogleFonts.notoSerif(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 15,
+                          color: _kWhite,
+                        ),
+                      ),
+                    ],
+                  )
+                : Text(
+                    'Log In',
+                    style: GoogleFonts.notoSerif(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 15,
+                      color: _kWhite,
+                      letterSpacing: 0.3,
+                    ),
+                  ),
+          ),
+        ),
+        const SizedBox(height: 20),
+        _buildDeveloperCredit(),
+      ],
     );
   }
 
