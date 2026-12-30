@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../theme/app_theme.dart';
 
+typedef _DetailRow = Map<String, TextEditingController>;
+
 class DepositFinanceSectionWidget extends StatefulWidget {
   final TextEditingController incrementalDepositCtrl;
   final TextEditingController incrementalIfbDepositCtrl;
@@ -66,7 +68,7 @@ class _DepositFinanceSectionWidgetState
   );
 
   // Dynamic detail rows for Customer Base — only Account Number per spec §3
-  final List> _customerBaseDetails = [];
+  final List<_DetailRow> _customerBaseDetails = [];
   // Track validation errors per row
   final List<String?> _accountNumberErrors = [];
 
@@ -170,7 +172,7 @@ class _DepositFinanceSectionWidgetState
   }
 
   // Customer Base detail: Account Number only (spec §3)
-  Map<String, TextEditingController> _newDetailRow() {
+  _DetailRow _newDetailRow() {
     final ctrl = TextEditingController();
     ctrl.addListener(_notifyDetailsChanged);
     return {'account_number': ctrl};
@@ -979,7 +981,7 @@ class _DepositFinanceSectionWidgetState
   Widget _buildDetailSection(
     ThemeData theme, {
     required String label,
-    required List> details,
+    required List<_DetailRow> details,
     required VoidCallback onAdd,
     required ValueChanged<int> onRemove,
     required List<String> fields,
