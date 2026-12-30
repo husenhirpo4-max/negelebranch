@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../routes/app_routes.dart';
 import '../../services/supabase_service.dart';
 import '../../theme/app_theme.dart';
+import './widgets/daily_report_keyboard_shell.dart';
 import './widgets/deposit_finance_section_widget.dart';
 import './widgets/digital_activations_section_widget.dart';
 import './widgets/documentation_section_widget.dart';
@@ -22,7 +23,6 @@ class _DailyReportScreenState extends State<DailyReportScreen> {
   final _formKey = GlobalKey<FormState>();
   final _scrollController = ScrollController();
   bool _isSubmitting = false;
-  final int _currentSection = 0;
 
   // KPI field controllers
   final _incrementalDepositCtrl = TextEditingController();
@@ -186,6 +186,8 @@ class _DailyReportScreenState extends State<DailyReportScreen> {
   }
 
   Future<void> _handleSubmit() async {
+    FocusScope.of(context).unfocus();
+
     if (!_formKey.currentState!.validate()) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -195,9 +197,6 @@ class _DailyReportScreenState extends State<DailyReportScreen> {
       );
       return;
     }
-
-    // Ekub is globally hidden from Activity Report submission — skip Ekub validation
-    // (Ekub cross-field validation removed: Ekub fields are not shown to any user)
 
     // ── Configurable activity validation rules (branch-specific) ──────────
     final ruleErrors = await CustomActivitiesSectionWidget.validateAll(
@@ -362,7 +361,7 @@ class _DailyReportScreenState extends State<DailyReportScreen> {
           username: user?.username ?? '',
           employeeName: user?.fullName ?? '',
           submissionDate: now,
-          excludeId: null, // new submission — no record to exclude
+          excludeId: null,
         );
 
     if (duplicateErrors.isNotEmpty && mounted) {
@@ -479,24 +478,20 @@ class _DailyReportScreenState extends State<DailyReportScreen> {
     if (!mounted) return;
 
     if (!success) {
-      final backendMsg =
-          null; // lastSubmitError is not defined on SupabaseService
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Row(
+          content: const Row(
             children: [
-              const Icon(
+              Icon(
                 Icons.error_outline_rounded,
                 color: Colors.white,
                 size: 18,
               ),
-              const SizedBox(width: 8),
+              SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  (backendMsg != null && backendMsg.isNotEmpty)
-                      ? backendMsg
-                      : 'Failed to submit report. Please try again.',
-                  style: const TextStyle(fontWeight: FontWeight.w600),
+                  'Failed to submit report. Please try again.',
+                  style: TextStyle(fontWeight: FontWeight.w600),
                 ),
               ),
             ],
@@ -533,182 +528,174 @@ class _DailyReportScreenState extends State<DailyReportScreen> {
     context.go(AppRoutes.homeScreen);
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+  PreferredSizeWidget _buildAppBar(BuildContext context, ThemeData theme) {
     final now = DateTime.now();
     final dateStr = '${now.day} ${_monthName(now.month)} ${now.year}';
 
-    return Scaffold(
-      backgroundColor: AppTheme.backgroundLight,
-      resizeToAvoidBottomInset: true,
-      appBar: AppBar(
-        backgroundColor: AppTheme.primary,
-        elevation: 0,
-        scrolledUnderElevation: 2,
-        shadowColor: AppTheme.cardShadowColor,
-        leading: IconButton(
-          onPressed: () => context.go(AppRoutes.homeScreen),
-          icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
-        ),
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Daily Activity Report',
-              style: theme.textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.w700,
-                color: Colors.white,
-              ),
+    return AppBar(
+      backgroundColor: AppTheme.primary,
+      elevation: 0,
+      scrolledUnderElevation: 2,
+      shadowColor: AppTheme.cardShadowColor,
+      leading: IconButton(
+        onPressed: () => context.go(AppRoutes.homeScreen),
+        icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+      ),
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Daily Activity Report',
+            style: theme.textTheme.titleLarge?.copyWith(
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
             ),
-            Text(
-              dateStr,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: Colors.white.withAlpha(200),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          Container(
-            margin: const EdgeInsets.only(right: 12),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(
-              color: AppTheme.warningContainer,
-              borderRadius: BorderRadius.circular(100),
-            ),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.pending_outlined,
-                  color: AppTheme.warning,
-                  size: 13,
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  'Draft',
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: AppTheme.warning,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
+          ),
+          Text(
+            dateStr,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: Colors.white.withAlpha(200),
             ),
           ),
         ],
       ),
-      body: SafeArea(
-        child: Form(
-          key: _formKey,
-          child: SingleChildScrollView(
-            controller: _scrollController,
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: EdgeInsets.fromLTRB(16, 16, 16, 32 + bottomInset),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _buildSectionProgress(theme),
-                const SizedBox(height: 16),
-                // Approval notice banner
-                _buildApprovalNoticeBanner(theme),
-                const SizedBox(height: 16),
-                DepositFinanceSectionWidget(
-                  hiddenFields: _hiddenBuiltinFields,
-                  incrementalDepositCtrl: _incrementalDepositCtrl,
-                  incrementalIfbDepositCtrl: _incrementalIfbDepositCtrl,
-                  cashCollectionCtrl: _cashCollectionCtrl,
-                  customerBaseCtrl: _customerBaseCtrl,
-                  dailyIncrementalCtrl: _dailyIncrementalCtrl,
-                  // Exception users (girdeg, binmar, ashada, dynamic) use incremental deposit fields; all others get regular deposit
-                  depositCtrl: _showIncrementalDepositFields
-                      ? null
-                      : _depositCtrl,
-                  showGirdegOnlyFields: _isGirdeg,
-                  // Show Incremental Deposit & IFB Deposit for all exception users
-                  showRedgirOnlyFields:
-                      _showIncrementalDepositFields && !_isGirdeg,
-                  // Allow negative values for all exception users
-                  allowNegative: _isExceptionUser,
-                  // Exception users have no digit limit; normal employees limited to 7 digits
-                  maxDigits: _isExceptionUser ? null : 7,
-                  onCustomerBaseDetailsChanged: (vals) =>
-                      _customerBaseDetails = vals,
-                  onCashCollectionAccountNumbersChanged: (vals) =>
-                      _cashCollectionAccountNumbers = vals,
+      actions: [
+        Container(
+          margin: const EdgeInsets.only(right: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            color: AppTheme.warningContainer,
+            borderRadius: BorderRadius.circular(100),
+          ),
+          child: Row(
+            children: [
+              const Icon(
+                Icons.pending_outlined,
+                color: AppTheme.warning,
+                size: 13,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                'Draft',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: AppTheme.warning,
+                  fontWeight: FontWeight.w700,
                 ),
-                const SizedBox(height: 16),
-                DigitalActivationsSectionWidget(
-                  hiddenFields:
-                      _hiddenBuiltinFields.contains('agent_pos_activation')
-                      ? {..._hiddenBuiltinFields, 'pos_activation'}
-                      : _hiddenBuiltinFields,
-                  aBirrProCtrl: _aBirrProCtrl,
-                  aBirrActivationCtrl: _aBirrActivationCtrl,
-                  atmCardCtrl: _atmCardCtrl,
-                  cardActivationCtrl: _cardActivationCtrl,
-                  billerActivationCtrl: _billerActivationCtrl,
-                  billerRecruitmentCtrl: _billerRecruitmentCtrl,
-                  agentActivationCtrl: _agentActivationCtrl,
-                  posActivationCtrl: _posActivationCtrl,
-                  allowNegative: _isExceptionUser,
-                  // Exception users have no digit limit; normal employees limited to 3 digits (0–999)
-                  maxDigits: _isExceptionUser ? null : 3,
-                  onABirrRecruitmentDetailsChanged: (vals) =>
-                      _aBirrRecruitmentDetails = vals,
-                  onABirrActivationDetailsChanged: (vals) =>
-                      _aBirrActivationDetails = vals,
-                  onCardRecruitmentDetailsChanged: (vals) =>
-                      _cardRecruitmentDetails = vals,
-                  onCardActivationDetailsChanged: (vals) =>
-                      _cardActivationDetails = vals,
-                  onBillerActivationDetailsChanged: (vals) =>
-                      _billerActivationDetails = vals,
-                  onBillerRecruitmentDetailsChanged: (vals) =>
-                      _billerRecruitmentDetails = vals,
-                  onAgentActivationDetailsChanged: (vals) =>
-                      _agentActivationDetails = vals,
-                ),
-                const SizedBox(height: 16),
-                DocumentationSectionWidget(
-                  hiddenFields: _hiddenBuiltinFields,
-                  signatureCapturedCtrl: _signatureCapturedCtrl,
-                  eSchoolCtrl: _eSchoolCtrl,
-                ),
-                const SizedBox(height: 16),
-                // ── Custom Branch Activities (dynamically configured by hussienh) ──
-                CustomActivitiesSectionWidget(
-                  branch:
-                      SupabaseService.instance.currentUser?.branch ??
-                      'Arsi Negele Branch',
-                  values: _customActivityValues,
-                  onValueChanged: (name, value) {
-                    setState(() => _customActivityValues[name] = value);
-                  },
-                  onRawChanged: (name, raw, remarks) {
-                    _customActivityInputs[name] = (raw: raw, remarks: remarks);
-                  },
-                ),
-                const SizedBox(height: 16),
-                // ── Ekub Collection Section (shown for Arsi Negele employees on Sat/Sun) ──
-                if (!_isEkubDisabledBranch) ...[
-                  EkubCollectionSectionWidget(
-                    selectedEkubName: _selectedEkubName,
-                    ekubAmountCtrl: _ekubAmountCtrl,
-                    onEkubNameChanged: (name) =>
-                        setState(() => _selectedEkubName = name),
-                    requireAmount: true,
-                  ),
-                  const SizedBox(height: 24),
-                ],
-                if (_isEkubDisabledBranch) const SizedBox(height: 24),
-                _buildSubmitButton(theme),
-                const SizedBox(height: 32),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
+      ],
+    );
+  }
+
+  Widget _buildFormBody(BuildContext context, ThemeData theme) {
+    return Form(
+      key: _formKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildSectionProgress(theme),
+          const SizedBox(height: 16),
+          _buildApprovalNoticeBanner(theme),
+          const SizedBox(height: 16),
+          DepositFinanceSectionWidget(
+            hiddenFields: _hiddenBuiltinFields,
+            incrementalDepositCtrl: _incrementalDepositCtrl,
+            incrementalIfbDepositCtrl: _incrementalIfbDepositCtrl,
+            cashCollectionCtrl: _cashCollectionCtrl,
+            customerBaseCtrl: _customerBaseCtrl,
+            dailyIncrementalCtrl: _dailyIncrementalCtrl,
+            depositCtrl: _showIncrementalDepositFields ? null : _depositCtrl,
+            showGirdegOnlyFields: _isGirdeg,
+            showRedgirOnlyFields:
+                _showIncrementalDepositFields && !_isGirdeg,
+            allowNegative: _isExceptionUser,
+            maxDigits: _isExceptionUser ? null : 7,
+            onCustomerBaseDetailsChanged: (vals) => _customerBaseDetails = vals,
+            onCashCollectionAccountNumbersChanged: (vals) =>
+                _cashCollectionAccountNumbers = vals,
+          ),
+          const SizedBox(height: 16),
+          DigitalActivationsSectionWidget(
+            hiddenFields: _hiddenBuiltinFields.contains('agent_pos_activation')
+                ? {..._hiddenBuiltinFields, 'pos_activation'}
+                : _hiddenBuiltinFields,
+            aBirrProCtrl: _aBirrProCtrl,
+            aBirrActivationCtrl: _aBirrActivationCtrl,
+            atmCardCtrl: _atmCardCtrl,
+            cardActivationCtrl: _cardActivationCtrl,
+            billerActivationCtrl: _billerActivationCtrl,
+            billerRecruitmentCtrl: _billerRecruitmentCtrl,
+            agentActivationCtrl: _agentActivationCtrl,
+            posActivationCtrl: _posActivationCtrl,
+            allowNegative: _isExceptionUser,
+            maxDigits: _isExceptionUser ? null : 3,
+            onABirrRecruitmentDetailsChanged: (vals) =>
+                _aBirrRecruitmentDetails = vals,
+            onABirrActivationDetailsChanged: (vals) =>
+                _aBirrActivationDetails = vals,
+            onCardRecruitmentDetailsChanged: (vals) =>
+                _cardRecruitmentDetails = vals,
+            onCardActivationDetailsChanged: (vals) =>
+                _cardActivationDetails = vals,
+            onBillerActivationDetailsChanged: (vals) =>
+                _billerActivationDetails = vals,
+            onBillerRecruitmentDetailsChanged: (vals) =>
+                _billerRecruitmentDetails = vals,
+            onAgentActivationDetailsChanged: (vals) =>
+                _agentActivationDetails = vals,
+          ),
+          const SizedBox(height: 16),
+          DocumentationSectionWidget(
+            hiddenFields: _hiddenBuiltinFields,
+            signatureCapturedCtrl: _signatureCapturedCtrl,
+            eSchoolCtrl: _eSchoolCtrl,
+          ),
+          const SizedBox(height: 16),
+          CustomActivitiesSectionWidget(
+            branch:
+                SupabaseService.instance.currentUser?.branch ??
+                'Arsi Negele Branch',
+            values: _customActivityValues,
+            onValueChanged: (name, value) {
+              setState(() => _customActivityValues[name] = value);
+            },
+            onRawChanged: (name, raw, remarks) {
+              _customActivityInputs[name] = (raw: raw, remarks: remarks);
+            },
+          ),
+          const SizedBox(height: 16),
+          if (!_isEkubDisabledBranch) ...[
+            EkubCollectionSectionWidget(
+              selectedEkubName: _selectedEkubName,
+              ekubAmountCtrl: _ekubAmountCtrl,
+              onEkubNameChanged: (name) =>
+                  setState(() => _selectedEkubName = name),
+              requireAmount: true,
+            ),
+            const SizedBox(height: 24),
+          ],
+          if (_isEkubDisabledBranch) const SizedBox(height: 24),
+          _buildSubmitButton(theme),
+          const SizedBox(height: 32),
+        ],
       ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return DailyReportKeyboardShell(
+      appBar: _buildAppBar(context, theme),
+      scrollController: _scrollController,
+      backgroundColor: AppTheme.backgroundLight,
+      // Keep null when GoRouter ShellRoute already renders the bottom nav bar
+      // so iOS Safari does not double-inset or blank out the body on keypad open.
+      bottomNavigationBar: null,
+      formBody: _buildFormBody(context, theme),
     );
   }
 
@@ -743,7 +730,6 @@ class _DailyReportScreenState extends State<DailyReportScreen> {
   }
 
   Widget _buildSectionProgress(ThemeData theme) {
-    // Sections: Deposits, Activations, Docs, Ekub (removed Attendance, Details)
     const sections = ['Deposits', 'Activations', 'Docs', 'Ekub'];
     return Container(
       padding: const EdgeInsets.all(14),
