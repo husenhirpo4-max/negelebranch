@@ -22,46 +22,41 @@ class DailyReportKeyboardShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final mediaQuery = MediaQuery.of(context);
-    final keyboardInset = mediaQuery.viewInsets.bottom;
+    final viewInsetsBottom = MediaQuery.viewInsetsOf(context).bottom;
+    final isKeyboardOpen = viewInsetsBottom > 0;
     final showBottomBar =
         bottomNavigationBar != null &&
-        (!hideBottomBarWhenKeyboardOpen || keyboardInset == 0);
+        (!hideBottomBarWhenKeyboardOpen || !isKeyboardOpen);
 
     return Scaffold(
       backgroundColor: backgroundColor,
-      resizeToAvoidBottomInset: true,
+      // Prevent iOS Safari Web from collapsing the WebGL/CanvasKit surface to 0
+      // and painting a solid white block over Deposit & Finance inputs.
+      resizeToAvoidBottomInset: false,
       appBar: appBar,
       bottomNavigationBar: showBottomBar ? bottomNavigationBar : null,
-      floatingActionButton: keyboardInset == 0 ? floatingActionButton : null,
+      floatingActionButton: !isKeyboardOpen ? floatingActionButton : null,
       body: ColoredBox(
         color: backgroundColor,
         child: SafeArea(
           bottom: false,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final minHeight =
-                  constraints.maxHeight > 0 ? constraints.maxHeight : 0.0;
-
-              return SingleChildScrollView(
-                controller: scrollController,
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                physics: const ClampingScrollPhysics(),
+          child: CustomScrollView(
+            controller: scrollController,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            physics: const ClampingScrollPhysics(),
+            slivers: [
+              SliverPadding(
                 padding: EdgeInsets.fromLTRB(
                   16,
                   16,
                   16,
-                  keyboardInset + 32,
+                  isKeyboardOpen ? 280 : 48,
                 ),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: minHeight),
-                  child: RepaintBoundary(
-                    child: formBody,
-                  ),
+                sliver: SliverToBoxAdapter(
+                  child: formBody,
                 ),
-              );
-            },
+              ),
+            ],
           ),
         ),
       ),
