@@ -689,7 +689,6 @@ class _DepositFinanceSectionWidgetState
           validator: (v) {
             if (v == null || v.isEmpty) return null;
             if (double.tryParse(v) == null) return 'Enter a valid amount';
-            // No leading zero validation
             final numPart = v.startsWith('-') ? v.substring(1) : v;
             if (numPart.length > 1 &&
                 numPart.startsWith('0') &&
@@ -750,7 +749,6 @@ class _DepositFinanceSectionWidgetState
           validator: (v) {
             if (v == null || v.isEmpty) return null;
             if (double.tryParse(v) == null) return 'Enter a valid amount';
-            // No leading zero validation (applies to everyone including exception users)
             final numPart = v.startsWith('-') ? v.substring(1) : v;
             if (numPart.length > 1 &&
                 numPart.startsWith('0') &&
@@ -795,7 +793,6 @@ class _DepositFinanceSectionWidgetState
           onTap: () => _ensureVisibleOnFocus(fieldCtx),
           validator: (v) {
             if (v == null || v.isEmpty) return null;
-            // No leading zero validation
             final numPart = v.startsWith('-') ? v.substring(1) : v;
             if (numPart.length > 1 && numPart.startsWith('0')) {
               return 'No leading zeros allowed';
@@ -850,7 +847,6 @@ class _DepositFinanceSectionWidgetState
           validator: (v) {
             if (v == null || v.isEmpty) return null;
             if (double.tryParse(v) == null) return 'Enter a valid amount';
-            // No leading zero validation
             if (v.length > 1 && v.startsWith('0') && !v.startsWith('0.')) {
               return 'No leading zeros allowed';
             }
@@ -890,11 +886,9 @@ class _DepositFinanceSectionWidgetState
           onTap: () => _ensureVisibleOnFocus(fieldCtx),
           validator: (v) {
             if (v == null || v.isEmpty) return null;
-            // No leading zero validation
             if (v.length > 1 && v.startsWith('0')) {
               return 'No leading zeros allowed';
             }
-            // 7-character limit for normal employees
             if (maxDigits != null && v.length > maxDigits) {
               return 'Maximum $maxDigits digits allowed';
             }
