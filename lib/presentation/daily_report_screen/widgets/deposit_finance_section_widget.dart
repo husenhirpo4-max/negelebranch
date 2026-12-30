@@ -59,10 +59,9 @@ class DepositFinanceSectionWidget extends StatefulWidget {
 
 class _DepositFinanceSectionWidgetState
     extends State<DepositFinanceSectionWidget> {
-  // Generous scroll padding so focused fields stay clear of AppBar & keypad on mobile web
   static const EdgeInsets _kFieldScrollPadding = EdgeInsets.fromLTRB(
     24,
-    140,
+    120,
     24,
     240,
   );
@@ -91,18 +90,6 @@ class _DepositFinanceSectionWidgetState
     super.initState();
     widget.customerBaseCtrl.addListener(_onCustomerBaseChanged);
     widget.cashCollectionCtrl.addListener(_onCashCollectionChanged);
-  }
-
-  void _ensureVisibleOnFocus(BuildContext fieldContext) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!fieldContext.mounted) return;
-      Scrollable.ensureVisible(
-        fieldContext,
-        alignment: 0.2,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-      );
-    });
   }
 
   void _notifyDetailsChanged() {
@@ -226,7 +213,6 @@ class _DepositFinanceSectionWidgetState
     if (value.length < 14 || value.length > 15) {
       return 'Account number must contain 14 or 15 digits';
     }
-    // Duplicate check
     for (int i = 0; i < _customerBaseDetails.length; i++) {
       if (i != index) {
         final other =
@@ -247,7 +233,6 @@ class _DepositFinanceSectionWidgetState
     if (value.length < 14 || value.length > 15) {
       return 'Account number must contain 14 or 15 digits';
     }
-    // Duplicate check within cash collection accounts
     for (int i = 0; i < _cashCollectionAccounts.length; i++) {
       if (i != index) {
         final other = _cashCollectionAccounts[i].text.trim();
@@ -316,11 +301,10 @@ class _DepositFinanceSectionWidgetState
       color: AppTheme.primary,
       bgColor: AppTheme.primaryContainer,
       children: [
-        // Girdeg-only: Incremental Deposit
+        // Girdeg-only: Incremental Deposit + Incremental IFB Deposit
         if (_isGirdeg && !widget.hiddenFields.contains('deposit')) ...[
           _buildDepositField(context),
           const SizedBox(height: 12),
-          // Girdeg-only: Incremental IFB Deposit
           _buildSignedEtbField(
             context,
             controller: widget.incrementalIfbDepositCtrl,
@@ -331,7 +315,6 @@ class _DepositFinanceSectionWidgetState
           const SizedBox(height: 12),
         ],
         // Redgir-only (Dilla branch): Incremental Deposit + Incremental IFB Deposit
-        // Both accept positive AND negative values
         if (_isRedgir && !widget.hiddenFields.contains('deposit')) ...[
           _buildSignedEtbField(
             context,
@@ -350,7 +333,7 @@ class _DepositFinanceSectionWidgetState
           ),
           const SizedBox(height: 12),
         ],
-        // Non-Girdeg/Non-Redgir: Deposit field (below Deposit & Finance header, above Cash Collection)
+        // Non-Girdeg/Non-Redgir: Deposit field
         if (!_isGirdeg &&
             !_isRedgir &&
             widget.depositCtrl != null &&
@@ -386,7 +369,6 @@ class _DepositFinanceSectionWidgetState
                   label: 'Cash Collection',
                   hint: '0.00',
                 ),
-        // Cash Collection Account Numbers section — shown when Cash Collection > 0
         if (_showCashCollectionDetails &&
             !widget.hiddenFields.contains('cash_collection')) ...[
           const SizedBox(height: 8),
@@ -417,7 +399,6 @@ class _DepositFinanceSectionWidgetState
             details: _customerBaseDetails,
             onAdd: _addCustomerBaseDetail,
             onRemove: _removeCustomerBaseDetail,
-            // Account Number only per spec §3
             fields: const ['account_number'],
             fieldLabels: const {'account_number': 'Account Number'},
           ),
@@ -436,7 +417,6 @@ class _DepositFinanceSectionWidgetState
     );
   }
 
-  /// Cash Collection Account Numbers section
   Widget _buildCashCollectionAccountSection(ThemeData theme) {
     return Container(
       padding: const EdgeInsets.all(10),
@@ -584,66 +564,56 @@ class _DepositFinanceSectionWidgetState
                     ],
                   ),
                   const SizedBox(height: 6),
-                  Builder(
-                    builder: (fieldCtx) => Focus(
-                      onFocusChange: (hasFocus) {
-                        if (hasFocus) _ensureVisibleOnFocus(fieldCtx);
-                      },
-                      child: TextFormField(
-                        controller: ctrl,
-                        scrollPadding: _kFieldScrollPadding,
-                        keyboardType: TextInputType.number,
-                        inputFormatters: [
-                          FilteringTextInputFormatter.digitsOnly,
-                        ],
-                        maxLength: 15,
-                        decoration: InputDecoration(
-                          labelText: 'Account Number',
-                          hintText: '14 or 15 digit account number',
-                          isDense: true,
-                          counterText: '',
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 8,
-                          ),
-                          errorText: errorText,
-                          errorStyle: const TextStyle(
-                            fontSize: 10,
-                            color: Colors.red,
-                          ),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(8),
-                            borderSide: BorderSide(
-                              color: errorText != null
-                                  ? Colors.red
-                                  : AppTheme.primary.withAlpha(60),
-                            ),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(8),
-                            borderSide: BorderSide(
-                              color: errorText != null
-                                  ? Colors.red
-                                  : AppTheme.primary.withAlpha(60),
-                            ),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(8),
-                            borderSide: BorderSide(
-                              color: errorText != null
-                                  ? Colors.red
-                                  : AppTheme.primary,
-                              width: 1.5,
-                            ),
-                          ),
-                        ),
-                        onTap: () => _ensureVisibleOnFocus(fieldCtx),
-                        onChanged: (_) => _onCashCollectionAccountChanged(idx),
-                        validator: (v) => _validateCashCollectionAccountNumber(
-                          v?.trim() ?? '',
-                          idx,
+                  TextFormField(
+                    controller: ctrl,
+                    scrollPadding: _kFieldScrollPadding,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    maxLength: 15,
+                    decoration: InputDecoration(
+                      labelText: 'Account Number',
+                      hintText: '14 or 15 digit account number',
+                      isDense: true,
+                      counterText: '',
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      errorText: errorText,
+                      errorStyle: const TextStyle(
+                        fontSize: 10,
+                        color: Colors.red,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: BorderSide(
+                          color: errorText != null
+                              ? Colors.red
+                              : AppTheme.primary.withAlpha(60),
                         ),
                       ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: BorderSide(
+                          color: errorText != null
+                              ? Colors.red
+                              : AppTheme.primary.withAlpha(60),
+                        ),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8),
+                        borderSide: BorderSide(
+                          color: errorText != null
+                              ? Colors.red
+                              : AppTheme.primary,
+                          width: 1.5,
+                        ),
+                      ),
+                    ),
+                    onChanged: (_) => _onCashCollectionAccountChanged(idx),
+                    validator: (v) => _validateCashCollectionAccountNumber(
+                      v?.trim() ?? '',
+                      idx,
                     ),
                   ),
                 ],
@@ -656,51 +626,43 @@ class _DepositFinanceSectionWidgetState
   }
 
   Widget _buildDepositField(BuildContext context) {
-    return Builder(
-      builder: (fieldCtx) => Focus(
-        onFocusChange: (hasFocus) {
-          if (hasFocus) _ensureVisibleOnFocus(fieldCtx);
-        },
-        child: TextFormField(
-          controller: widget.incrementalDepositCtrl,
-          scrollPadding: _kFieldScrollPadding,
-          keyboardType: const TextInputType.numberWithOptions(
-            decimal: true,
-            signed: true,
-          ),
-          inputFormatters: [
-            FilteringTextInputFormatter.allow(RegExp(r'^-?\d*\.?\d*')),
-          ],
-          decoration: const InputDecoration(
-            labelText: 'Incremental Deposit',
-            hintText: '0.00',
-            prefixIcon: Padding(
-              padding: EdgeInsets.only(left: 12, right: 8),
-              child: Text(
-                'ETB',
-                style: TextStyle(
-                  color: AppTheme.primary,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 12,
-                ),
-              ),
-            ),
-            prefixIconConstraints: BoxConstraints(minWidth: 0, minHeight: 0),
-          ),
-          onTap: () => _ensureVisibleOnFocus(fieldCtx),
-          validator: (v) {
-            if (v == null || v.isEmpty) return null;
-            if (double.tryParse(v) == null) return 'Enter a valid amount';
-            final numPart = v.startsWith('-') ? v.substring(1) : v;
-            if (numPart.length > 1 &&
-                numPart.startsWith('0') &&
-                !numPart.startsWith('0.')) {
-              return 'No leading zeros allowed';
-            }
-            return null;
-          },
-        ),
+    return TextFormField(
+      controller: widget.incrementalDepositCtrl,
+      scrollPadding: _kFieldScrollPadding,
+      keyboardType: const TextInputType.numberWithOptions(
+        decimal: true,
+        signed: true,
       ),
+      inputFormatters: [
+        FilteringTextInputFormatter.allow(RegExp(r'^-?\d*\.?\d*')),
+      ],
+      decoration: const InputDecoration(
+        labelText: 'Incremental Deposit',
+        hintText: '0.00',
+        prefixIcon: Padding(
+          padding: EdgeInsets.only(left: 12, right: 8),
+          child: Text(
+            'ETB',
+            style: TextStyle(
+              color: AppTheme.primary,
+              fontWeight: FontWeight.w700,
+              fontSize: 12,
+            ),
+          ),
+        ),
+        prefixIconConstraints: BoxConstraints(minWidth: 0, minHeight: 0),
+      ),
+      validator: (v) {
+        if (v == null || v.isEmpty) return null;
+        if (double.tryParse(v) == null) return 'Enter a valid amount';
+        final numPart = v.startsWith('-') ? v.substring(1) : v;
+        if (numPart.length > 1 &&
+            numPart.startsWith('0') &&
+            !numPart.startsWith('0.')) {
+          return 'No leading zeros allowed';
+        }
+        return null;
+      },
     );
   }
 
@@ -712,55 +674,44 @@ class _DepositFinanceSectionWidgetState
     required String hint,
     String? helperText,
   }) {
-    return Builder(
-      builder: (fieldCtx) => Focus(
-        onFocusChange: (hasFocus) {
-          if (hasFocus) _ensureVisibleOnFocus(fieldCtx);
-        },
-        child: TextFormField(
-          controller: controller,
-          scrollPadding: _kFieldScrollPadding,
-          keyboardType: const TextInputType.numberWithOptions(
-            decimal: true,
-            signed: true,
-          ),
-          inputFormatters: [
-            FilteringTextInputFormatter.allow(RegExp(r'^-?\d*\.?\d*')),
-          ],
-          decoration: InputDecoration(
-            labelText: label,
-            hintText: hint,
-            helperText: helperText,
-            prefixIcon: const Padding(
-              padding: EdgeInsets.only(left: 12, right: 8),
-              child: Text(
-                'ETB',
-                style: TextStyle(
-                  color: AppTheme.primary,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 12,
-                ),
-              ),
-            ),
-            prefixIconConstraints: const BoxConstraints(
-              minWidth: 0,
-              minHeight: 0,
-            ),
-          ),
-          onTap: () => _ensureVisibleOnFocus(fieldCtx),
-          validator: (v) {
-            if (v == null || v.isEmpty) return null;
-            if (double.tryParse(v) == null) return 'Enter a valid amount';
-            final numPart = v.startsWith('-') ? v.substring(1) : v;
-            if (numPart.length > 1 &&
-                numPart.startsWith('0') &&
-                !numPart.startsWith('0.')) {
-              return 'No leading zeros allowed';
-            }
-            return null;
-          },
-        ),
+    return TextFormField(
+      controller: controller,
+      scrollPadding: _kFieldScrollPadding,
+      keyboardType: const TextInputType.numberWithOptions(
+        decimal: true,
+        signed: true,
       ),
+      inputFormatters: [
+        FilteringTextInputFormatter.allow(RegExp(r'^-?\d*\.?\d*')),
+      ],
+      decoration: InputDecoration(
+        labelText: label,
+        hintText: hint,
+        helperText: helperText,
+        prefixIcon: const Padding(
+          padding: EdgeInsets.only(left: 12, right: 8),
+          child: Text(
+            'ETB',
+            style: TextStyle(
+              color: AppTheme.primary,
+              fontWeight: FontWeight.w700,
+              fontSize: 12,
+            ),
+          ),
+        ),
+        prefixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
+      ),
+      validator: (v) {
+        if (v == null || v.isEmpty) return null;
+        if (double.tryParse(v) == null) return 'Enter a valid amount';
+        final numPart = v.startsWith('-') ? v.substring(1) : v;
+        if (numPart.length > 1 &&
+            numPart.startsWith('0') &&
+            !numPart.startsWith('0.')) {
+          return 'No leading zeros allowed';
+        }
+        return null;
+      },
     );
   }
 
@@ -771,38 +722,30 @@ class _DepositFinanceSectionWidgetState
     required String label,
     required String hint,
   }) {
-    return Builder(
-      builder: (fieldCtx) => Focus(
-        onFocusChange: (hasFocus) {
-          if (hasFocus) _ensureVisibleOnFocus(fieldCtx);
-        },
-        child: TextFormField(
-          controller: controller,
-          scrollPadding: _kFieldScrollPadding,
-          keyboardType: const TextInputType.numberWithOptions(signed: true),
-          inputFormatters: [
-            FilteringTextInputFormatter.allow(RegExp(r'^-?\d*')),
-          ],
-          decoration: InputDecoration(
-            labelText: label,
-            hintText: hint,
-            prefixIcon: const Icon(
-              Icons.people_rounded,
-              color: AppTheme.textSecondary,
-              size: 18,
-            ),
-          ),
-          onTap: () => _ensureVisibleOnFocus(fieldCtx),
-          validator: (v) {
-            if (v == null || v.isEmpty) return null;
-            final numPart = v.startsWith('-') ? v.substring(1) : v;
-            if (numPart.length > 1 && numPart.startsWith('0')) {
-              return 'No leading zeros allowed';
-            }
-            return null;
-          },
+    return TextFormField(
+      controller: controller,
+      scrollPadding: _kFieldScrollPadding,
+      keyboardType: const TextInputType.numberWithOptions(signed: true),
+      inputFormatters: [
+        FilteringTextInputFormatter.allow(RegExp(r'^-?\d*')),
+      ],
+      decoration: InputDecoration(
+        labelText: label,
+        hintText: hint,
+        prefixIcon: const Icon(
+          Icons.people_rounded,
+          color: AppTheme.textSecondary,
+          size: 18,
         ),
       ),
+      validator: (v) {
+        if (v == null || v.isEmpty) return null;
+        final numPart = v.startsWith('-') ? v.substring(1) : v;
+        if (numPart.length > 1 && numPart.startsWith('0')) {
+          return 'No leading zeros allowed';
+        }
+        return null;
+      },
     );
   }
 
@@ -813,49 +756,38 @@ class _DepositFinanceSectionWidgetState
     required String hint,
     String? helperText,
   }) {
-    return Builder(
-      builder: (fieldCtx) => Focus(
-        onFocusChange: (hasFocus) {
-          if (hasFocus) _ensureVisibleOnFocus(fieldCtx);
-        },
-        child: TextFormField(
-          controller: controller,
-          scrollPadding: _kFieldScrollPadding,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: [
-            FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d*')),
-          ],
-          decoration: InputDecoration(
-            labelText: label,
-            hintText: hint,
-            helperText: helperText,
-            prefixIcon: const Padding(
-              padding: EdgeInsets.only(left: 12, right: 8),
-              child: Text(
-                'ETB',
-                style: TextStyle(
-                  color: AppTheme.primary,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 12,
-                ),
-              ),
-            ),
-            prefixIconConstraints: const BoxConstraints(
-              minWidth: 0,
-              minHeight: 0,
+    return TextFormField(
+      controller: controller,
+      scrollPadding: _kFieldScrollPadding,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      inputFormatters: [
+        FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d*')),
+      ],
+      decoration: InputDecoration(
+        labelText: label,
+        hintText: hint,
+        helperText: helperText,
+        prefixIcon: const Padding(
+          padding: EdgeInsets.only(left: 12, right: 8),
+          child: Text(
+            'ETB',
+            style: TextStyle(
+              color: AppTheme.primary,
+              fontWeight: FontWeight.w700,
+              fontSize: 12,
             ),
           ),
-          onTap: () => _ensureVisibleOnFocus(fieldCtx),
-          validator: (v) {
-            if (v == null || v.isEmpty) return null;
-            if (double.tryParse(v) == null) return 'Enter a valid amount';
-            if (v.length > 1 && v.startsWith('0') && !v.startsWith('0.')) {
-              return 'No leading zeros allowed';
-            }
-            return null;
-          },
         ),
+        prefixIconConstraints: const BoxConstraints(minWidth: 0, minHeight: 0),
       ),
+      validator: (v) {
+        if (v == null || v.isEmpty) return null;
+        if (double.tryParse(v) == null) return 'Enter a valid amount';
+        if (v.length > 1 && v.startsWith('0') && !v.startsWith('0.')) {
+          return 'No leading zeros allowed';
+        }
+        return null;
+      },
     );
   }
 
@@ -866,38 +798,30 @@ class _DepositFinanceSectionWidgetState
     required String hint,
     int? maxDigits,
   }) {
-    return Builder(
-      builder: (fieldCtx) => Focus(
-        onFocusChange: (hasFocus) {
-          if (hasFocus) _ensureVisibleOnFocus(fieldCtx);
-        },
-        child: TextFormField(
-          controller: controller,
-          scrollPadding: _kFieldScrollPadding,
-          keyboardType: TextInputType.number,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-          decoration: InputDecoration(
-            labelText: label,
-            hintText: hint,
-            prefixIcon: const Icon(
-              Icons.people_rounded,
-              color: AppTheme.textSecondary,
-              size: 18,
-            ),
-          ),
-          onTap: () => _ensureVisibleOnFocus(fieldCtx),
-          validator: (v) {
-            if (v == null || v.isEmpty) return null;
-            if (v.length > 1 && v.startsWith('0')) {
-              return 'No leading zeros allowed';
-            }
-            if (maxDigits != null && v.length > maxDigits) {
-              return 'Maximum $maxDigits digits allowed';
-            }
-            return null;
-          },
+    return TextFormField(
+      controller: controller,
+      scrollPadding: _kFieldScrollPadding,
+      keyboardType: TextInputType.number,
+      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+      decoration: InputDecoration(
+        labelText: label,
+        hintText: hint,
+        prefixIcon: const Icon(
+          Icons.people_rounded,
+          color: AppTheme.textSecondary,
+          size: 18,
         ),
       ),
+      validator: (v) {
+        if (v == null || v.isEmpty) return null;
+        if (v.length > 1 && v.startsWith('0')) {
+          return 'No leading zeros allowed';
+        }
+        if (maxDigits != null && v.length > maxDigits) {
+          return 'Maximum $maxDigits digits allowed';
+        }
+        return null;
+      },
     );
   }
 
@@ -1126,85 +1050,77 @@ class _DepositFinanceSectionWidgetState
                   ...fields.map(
                     (field) => Padding(
                       padding: const EdgeInsets.only(bottom: 6),
-                      child: Builder(
-                        builder: (fieldCtx) => Focus(
-                          onFocusChange: (hasFocus) {
-                            if (hasFocus) _ensureVisibleOnFocus(fieldCtx);
-                          },
-                          child: TextFormField(
-                            controller: row[field],
-                            scrollPadding: _kFieldScrollPadding,
-                            keyboardType: TextInputType.number,
-                            inputFormatters: [
-                              FilteringTextInputFormatter.digitsOnly,
-                            ],
-                            decoration: InputDecoration(
-                              labelText: fieldLabels[field] ?? field,
-                              hintText: fieldLabels[field] ?? field,
-                              isDense: true,
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 8,
-                              ),
-                              errorText: field == 'account_number'
-                                  ? errorText
-                                  : null,
-                              errorStyle: const TextStyle(
-                                fontSize: 10,
-                                color: Colors.red,
-                              ),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(8),
-                                borderSide: BorderSide(
-                                  color:
-                                      (field == 'account_number' &&
-                                          errorText != null)
-                                      ? Colors.red
-                                      : AppTheme.primary.withAlpha(60),
-                                ),
-                              ),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(8),
-                                borderSide: BorderSide(
-                                  color:
-                                      (field == 'account_number' &&
-                                          errorText != null)
-                                      ? Colors.red
-                                      : AppTheme.primary.withAlpha(60),
-                                ),
-                              ),
-                              focusedBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(8),
-                                borderSide: BorderSide(
-                                  color:
-                                      (field == 'account_number' &&
-                                          errorText != null)
-                                      ? Colors.red
-                                      : AppTheme.primary,
-                                  width: 1.5,
-                                ),
-                              ),
+                      child: TextFormField(
+                        controller: row[field],
+                        scrollPadding: _kFieldScrollPadding,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                        ],
+                        decoration: InputDecoration(
+                          labelText: fieldLabels[field] ?? field,
+                          hintText: fieldLabels[field] ?? field,
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          errorText: field == 'account_number'
+                              ? errorText
+                              : null,
+                          errorStyle: const TextStyle(
+                            fontSize: 10,
+                            color: Colors.red,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide: BorderSide(
+                              color:
+                                  (field == 'account_number' &&
+                                      errorText != null)
+                                  ? Colors.red
+                                  : AppTheme.primary.withAlpha(60),
                             ),
-                            onTap: () => _ensureVisibleOnFocus(fieldCtx),
-                            onChanged: field == 'account_number'
-                                ? (_) => _onAccountNumberChanged(idx)
-                                : null,
-                            validator: field == 'account_number'
-                                ? (v) {
-                                    final value = v?.trim() ?? '';
-                                    final activityCount =
-                                        double.tryParse(
-                                          widget.customerBaseCtrl.text.trim(),
-                                        ) ??
-                                        0;
-                                    if (activityCount > 0 && value.isEmpty) {
-                                      return 'Account Number is required for Customer Base';
-                                    }
-                                    return _validateAccountNumber(value, idx);
-                                  }
-                                : null,
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide: BorderSide(
+                              color:
+                                  (field == 'account_number' &&
+                                      errorText != null)
+                                  ? Colors.red
+                                  : AppTheme.primary.withAlpha(60),
+                            ),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide: BorderSide(
+                              color:
+                                  (field == 'account_number' &&
+                                      errorText != null)
+                                  ? Colors.red
+                                  : AppTheme.primary,
+                              width: 1.5,
+                            ),
                           ),
                         ),
+                        onChanged: field == 'account_number'
+                            ? (_) => _onAccountNumberChanged(idx)
+                            : null,
+                        validator: field == 'account_number'
+                            ? (v) {
+                                final value = v?.trim() ?? '';
+                                final activityCount =
+                                    double.tryParse(
+                                      widget.customerBaseCtrl.text.trim(),
+                                    ) ??
+                                    0;
+                                if (activityCount > 0 && value.isEmpty) {
+                                  return 'Account Number is required for Customer Base';
+                                }
+                                return _validateAccountNumber(value, idx);
+                              }
+                            : null,
                       ),
                     ),
                   ),
