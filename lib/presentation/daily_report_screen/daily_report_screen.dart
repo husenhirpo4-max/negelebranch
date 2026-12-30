@@ -20,6 +20,7 @@ class DailyReportScreen extends StatefulWidget {
 
 class _DailyReportScreenState extends State<DailyReportScreen> {
   final _formKey = GlobalKey<FormState>();
+  final _scrollController = ScrollController();
   bool _isSubmitting = false;
   final int _currentSection = 0;
 
@@ -163,6 +164,7 @@ class _DailyReportScreenState extends State<DailyReportScreen> {
 
   @override
   void dispose() {
+    _scrollController.dispose();
     _incrementalDepositCtrl.dispose();
     _incrementalIfbDepositCtrl.dispose();
     _depositCtrl.dispose();
@@ -534,6 +536,7 @@ class _DailyReportScreenState extends State<DailyReportScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
     final now = DateTime.now();
     final dateStr = '${now.day} ${_monthName(now.month)} ${now.year}';
 
@@ -599,7 +602,9 @@ class _DailyReportScreenState extends State<DailyReportScreen> {
         child: Form(
           key: _formKey,
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
+            controller: _scrollController,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: EdgeInsets.fromLTRB(16, 16, 16, 32 + bottomInset),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
